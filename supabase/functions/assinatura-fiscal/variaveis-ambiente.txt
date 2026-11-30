@@ -56,3 +56,8 @@ META_TEST_EVENT_CODE=
 GA4_API_SECRET=
 # Opcional: troca a propriedade (padrão G-1YEB89RVER, a do site).
 GA4_MEASUREMENT_ID=
+
+# Alerta de checkout que falha do nosso lado (30/11/2026): e-mail pela Resend para a equipe.
+# RESEND_API_KEY (já existe no projeto) e FISCAL_ALERTA_EMAIL (opcional; sem ele vai para a caixa que recebe os leads).
+# Preparo dos planos automáticos: POST {acao:"preparar_planos"} com x-cron-secret = FISCAL_CICLO_CRON_SECRET do Vault
+# (scripts/pagarme-assinatura/preparar-planos-automaticos.sql). Nenhum secret novo.

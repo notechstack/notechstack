@@ -24,7 +24,10 @@
     vendaFechada: 'Vendas abrem em breve',
     recusado: 'Cartão recusado. Tente outro cartão',
     reteste: 'Este CNPJ, e-mail ou telefone já usou o teste grátis',
-    generico: 'Não deu para concluir agora. Tente de novo em alguns minutos.'
+    generico: 'Não deu para concluir agora. Tente de novo em alguns minutos.',
+    /* Falha nossa no checkout (30/11/2026): a função já avisou a equipe por e-mail; a página não deixa a pessoa no escuro. */
+    falhaNossa: 'Não conseguimos concluir o pagamento agora, por um erro nosso. Nada foi cobrado e a equipe da nó já foi avisada: vamos falar com você em seguida.',
+    falarComANo: ' <a data-lead="checkout-falhou" href="https://wa.me/5511939289413?text=Ol%C3%A1!%20Tentei%20assinar%20o%20n%C3%B3.fiscal%20e%20o%20pagamento%20n%C3%A3o%20foi%20conclu%C3%ADdo." target="_blank" rel="noopener noreferrer">Se preferir, fale com a nó pelo WhatsApp</a>.'
   };
   /* Assinatura feita sem teste grátis: a primeira cobrança sai na hora. A resposta do checkout pode chegar antes
      de o Pagar.me confirmar a cobrança (status "pendente"), então "aprovado" só com status "paga". */
@@ -801,6 +804,10 @@
         if ((r.status === 402 || r.codigo === 'PAGAMENTO_RECUSADO') && medir) medir.pagamentoRecusado(st.plano);
         if (r.status === 402 || r.codigo === 'PAGAMENTO_RECUSADO') { nf.aviso($('fc-aviso-3'), MSG.recusado, 'erro'); return; }
         if (/^CUPOM_/.test(r.codigo || '')) { removerCupom(); nf.erroCampo('fc-cupom-codigo', r.mensagem); return; }
+        if (r.codigo === 'PLANO_INDISPONIVEL' || r.codigo === 'INTERNAL') {
+          nf.aviso($('fc-aviso-3'), nf.esc(r.mensagem || MSG.falhaNossa) + MSG.falarComANo, 'erro');
+          return;
+        }
         if (r.status === 409) {
           // Assinatura já registrada (ex.: segundo clique): o estado diz onde a pessoa está.
           return carregarEstado().then(function (e) {
