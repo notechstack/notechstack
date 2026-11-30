@@ -52,7 +52,7 @@ describe('API: corpo do POST /v1/nfse', () => {
     if (!r.ok || !r.value.tomador) throw new Error('corpo recusado')
     const base = payloadDaNota(r.value.tomador, { codigo: '010101', descricao: 'Software', exportacao: r.value.servico.exportacao ?? null }, r.value.valor, {})
     const payload = { ...base, servico: { ...base.servico, nbs: r.value.servico.nbs } }
-    expect(payload.tomador).toEqual({ nif: '98-7654321', nome: 'Acme Inc.', email: 'ap@acme.com', endereco_exterior: ENDERECO })
+    expect((payload as { tomador?: unknown }).tomador).toEqual({ nif: '98-7654321', nome: 'Acme Inc.', email: 'ap@acme.com', endereco_exterior: ENDERECO })
     expect(await errosXsd(dps(payload), 'producao-restrita-20261124')).toEqual([])
   })
 

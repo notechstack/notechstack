@@ -49,7 +49,9 @@ describe('tabela de natureza pelo CFOP', () => {
     ]) expect(naturezaDoCfop(cfop)?.natureza).toBe(natureza)
     expect(naturezaDoCfop('6.949')?.tipo).toBe('remessa')
     expect(naturezaDoCfop('5933')).toBeNull()
-    expect(naturezaDoCfop('7102')).toBeNull()
+    // Desde 30/11/2026 (exportação, comex.ts): 7xxx de venda é exportação; 7xxx fora de venda continua fora da tabela.
+    expect(naturezaDoCfop('7102')).toEqual({ natureza: 'Exportação de mercadoria', tipo: 'venda' })
+    expect(naturezaDoCfop('7949')).toBeNull()
   })
 
   it('remessa 6949: "Simples remessa", sem venda, sem aviso', () => {

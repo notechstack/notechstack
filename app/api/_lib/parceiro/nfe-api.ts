@@ -2,9 +2,13 @@
 // viram o `PedidoNfe` do motor (nfe/servico.ts, PR #114). Aqui só a forma (campo desconhecido é recusado, tipos e
 // tamanhos básicos); as regras fiscais (NCM, CFOP, CSOSN, totais, pagamento) são as de `validarNfe`, chamadas por
 // `criarNfe` com a empresa já carregada, iguais às do painel e da planilha.
+// Exportação e importação (nfe/comex.ts, 30/11/2026): `destinatario.exterior` (id_estrangeiro, pais_codigo, pais_nome)
+// troca o CPF/CNPJ e o município pelo exterior; `exportacao` (uf_embarque, local_embarque, local_despacho) vai na nota de
+// CFOP 7; `importacao` (a DI ou DUImp) e `itens[].importacao` (II, IPI, ICMS, adição) na nota de entrada de CFOP 3.
 import type { Uf } from '../nfe/autorizadores.js'
 import { calcularTotais, type Csosn, type CstPisCofins, type Item, type Pagamento, type Transportador, type Volume } from '../nfe/nfe-builder.js'
 import type { PedidoNfe } from '../nfe/servico.js'
+import { PAISES_BACEN, type CstIpiEntrada, type DeclaracaoImportacao, type DestinatarioExterior, type ImportacaoDoItem } from '../nfe/comex.js'
 import { formaPadrao } from '../nfe/natureza.js'
 
 type Obj = Record<string, unknown>
@@ -79,8 +83,104 @@ function endereco(o: unknown, prefixo: string) {
 
 const CAMPOS_ITEM = [
   'codigo', 'descricao', 'ncm', 'cest', 'cfop', 'unidade', 'quantidade', 'valor_unitario', 'origem', 'csosn',
-  'aliquota_credito_sn', 'cst_pis_cofins', 'gtin', 'frete', 'seguro', 'desconto', 'outros', 'informacoes',
+  'aliquota_credito_sn', 'cst_pis_cofins', 'gtin', 'frete', 'seguro', 'desconto', 'outros', 'informacoes', 'importacao',
 ] as const
+
+function obj(v: unknown, nome: string): Obj {
+  if (!isObj(v)) throw new Recusa('VALIDATION_FAILED', `${nome} deve ser um objeto`)
+  return v
+}
+
+/** `itens[].importacao`: adição, II, IPI e ICMS do item (nota de importação). */
+function importacaoDoItem(v: unknown, p: string): ImportacaoDoItem {
+  const o = obj(v, p.slice(0, -1))
+  campos(o, ['adicao', 'sequencial', 'fabricante', 'desconto_di', 'ii', 'ipi', 'icms'], p)
+  const ii = obj(o.ii, `${p}ii`)
+  campos(ii, ['base', 'despesas_aduaneiras', 'valor', 'iof'], `${p}ii.`)
+  const ipi = obj(o.ipi, `${p}ipi`)
+  campos(ipi, ['cst', 'base', 'aliquota', 'enquadramento'], `${p}ipi.`)
+  let icms: ImportacaoDoItem['icms'] = null
+  if (o.icms !== undefined && o.icms !== null) {
+    const i = obj(o.icms, `${p}icms`)
+    campos(i, ['base', 'aliquota'], `${p}icms.`)
+    icms = { base: numero(i, 'base', `${p}icms.`, true), aliquota: numero(i, 'aliquota', `${p}icms.`, true) }
+  }
+  return {
+    adicao: numero(o, 'adicao', p, false),
+    sequencial: numero(o, 'sequencial', p, false),
+    fabricante: texto(o, 'fabricante', p, false, 60),
+    descontoDI: numero(o, 'desconto_di', p, false),
+    ii: {
+      base: numero(ii, 'base', `${p}ii.`, true),
+      despesasAduaneiras: numero(ii, 'despesas_aduaneiras', `${p}ii.`, true),
+      valor: numero(ii, 'valor', `${p}ii.`, true),
+      iof: numero(ii, 'iof', `${p}ii.`, true),
+    },
+    ipi: {
+      cst: texto(ipi, 'cst', `${p}ipi.`, true, 2) as CstIpiEntrada,
+      base: numero(ipi, 'base', `${p}ipi.`, false),
+      aliquota: numero(ipi, 'aliquota', `${p}ipi.`, false),
+      enquadramento: texto(ipi, 'enquadramento', `${p}ipi.`, false, 3),
+    },
+    icms,
+  }
+}
+
+/** `importacao` do topo: a DI ou DUImp da nota. */
+function declaracao(v: unknown): DeclaracaoImportacao {
+  const p = 'importacao.'
+  const o = obj(v, 'importacao')
+  campos(o, [
+    'numero', 'duimp', 'data', 'local_desembaraco', 'uf_desembaraco', 'data_desembaraco', 'via_transporte', 'afrmm', 'intermedio',
+    'documento_adquirente', 'uf_terceiro', 'codigo_exportador', 'codigo_fabricante',
+  ], p)
+  if (o.duimp !== undefined && o.duimp !== null && typeof o.duimp !== 'boolean') throw new Recusa('VALIDATION_FAILED', 'importacao.duimp deve ser true ou false')
+  return {
+    numero: texto(o, 'numero', p, true, 20),
+    duimp: o.duimp === true,
+    data: texto(o, 'data', p, true, 10),
+    localDesembaraco: texto(o, 'local_desembaraco', p, true, 60),
+    ufDesembaraco: texto(o, 'uf_desembaraco', p, true, 2).toUpperCase(),
+    dataDesembaraco: texto(o, 'data_desembaraco', p, true, 10),
+    viaTransporte: texto(o, 'via_transporte', p, true, 2),
+    afrmm: numero(o, 'afrmm', p, false),
+    intermedio: (umDe(o, 'intermedio', p, ['1', '2', '3'] as const) ?? '1'),
+    documentoAdquirente: texto(o, 'documento_adquirente', p, false, 18),
+    ufTerceiro: texto(o, 'uf_terceiro', p, false, 2)?.toUpperCase() ?? null,
+    codigoExportador: texto(o, 'codigo_exportador', p, true, 60),
+    codigoFabricante: texto(o, 'codigo_fabricante', p, false, 60),
+  }
+}
+
+/** `destinatario.exterior`: documento do estrangeiro e o país (código do BACEN e nome; ou só `pais` ISO, da tabela curta). */
+function exterior(v: unknown): DestinatarioExterior {
+  const p = 'destinatario.exterior.'
+  const o = obj(v, 'destinatario.exterior')
+  campos(o, ['id_estrangeiro', 'pais', 'pais_codigo', 'pais_nome'], p)
+  const iso = texto(o, 'pais', p, false, 2)?.toUpperCase() ?? null
+  const daTabela = iso ? PAISES_BACEN[iso] : undefined
+  if (iso && !daTabela) throw new Recusa('VALIDATION_FAILED', `${p}pais ${iso} fora da tabela curta: informe pais_codigo (tabela do BACEN) e pais_nome`)
+  const codigo = daTabela ? (texto(o, 'pais_codigo', p, false, 4) ?? daTabela.codigo) : texto(o, 'pais_codigo', p, true, 4)
+  const nome = daTabela ? (texto(o, 'pais_nome', p, false, 60) ?? daTabela.nome) : texto(o, 'pais_nome', p, true, 60)
+  return { idEstrangeiro: texto(o, 'id_estrangeiro', p, false, 20), codigoPais: codigo, nomePais: nome }
+}
+
+/** Endereço do destinatário no exterior: rua, número, complemento, bairro e telefone (o município vira EXTERIOR). */
+function enderecoNoExterior(o: unknown, prefixo: string) {
+  if (!isObj(o)) throw new Recusa('VALIDATION_FAILED', `${prefixo.slice(0, -1)} é obrigatório`)
+  campos(o, ['logradouro', 'numero', 'complemento', 'bairro', 'fone'], prefixo)
+  return {
+    logradouro: texto(o, 'logradouro', prefixo, true, 60),
+    numero: texto(o, 'numero', prefixo, false, 60) ?? 'S/N',
+    complemento: texto(o, 'complemento', prefixo, false, 60),
+    bairro: texto(o, 'bairro', prefixo, true, 60),
+    // Município, UF e CEP não vão (cMun 9999999, EXTERIOR, EX): ficam vazios no pedido.
+    codigoMunicipio: '',
+    uf: 'SP' as Uf,
+    cep: '',
+    fone: texto(o, 'fone', prefixo, false, 14),
+  }
+}
 
 function item(o: unknown, i: number): Item {
   const p = `itens[${i}].`
@@ -105,6 +205,7 @@ function item(o: unknown, i: number): Item {
     desconto: numero(o, 'desconto', p, false),
     outros: numero(o, 'outros', p, false),
     informacoes: texto(o, 'informacoes', p, false, 500),
+    ...(o.importacao === undefined || o.importacao === null ? {} : { importacao: importacaoDoItem(o.importacao, `${p}importacao.`) }),
   }
 }
 
@@ -150,7 +251,7 @@ function volume(o: unknown, i: number): Volume {
 
 const CAMPOS_TOPO = [
   'external_id', 'cnpj_emitente', 'natureza_operacao', 'consumidor_final', 'presenca', 'modalidade_frete',
-  'transportador', 'volumes', 'destinatario', 'itens', 'pagamentos', 'informacoes_complementares',
+  'transportador', 'volumes', 'destinatario', 'itens', 'pagamentos', 'informacoes_complementares', 'exportacao', 'importacao',
 ] as const
 
 function volumes(v: unknown): Volume[] {
@@ -169,15 +270,37 @@ export function lerPedidoNfe(corpo: unknown): LeituraNfe {
 
     const d = corpo.destinatario
     if (!isObj(d)) throw new Recusa('VALIDATION_FAILED', 'destinatario é obrigatório')
-    campos(d, ['documento', 'nome', 'indicador_ie', 'inscricao_estadual', 'email', 'endereco'], 'destinatario.')
-    const destinatario = {
-      documento: texto(d, 'documento', 'destinatario.', true, 18),
-      nome: texto(d, 'nome', 'destinatario.', true, 60),
-      indicadorIE: umDe(d, 'indicador_ie', 'destinatario.', ['1', '2', '9'] as const) ?? '9',
-      inscricaoEstadual: texto(d, 'inscricao_estadual', 'destinatario.', false, 14),
-      email: texto(d, 'email', 'destinatario.', false, 60),
-      endereco: endereco(d.endereco, 'destinatario.endereco.'),
+    campos(d, ['documento', 'nome', 'indicador_ie', 'inscricao_estadual', 'email', 'endereco', 'exterior'], 'destinatario.')
+    const noExterior = d.exterior !== undefined && d.exterior !== null
+    const destinatario = noExterior
+      ? {
+          documento: texto(d, 'documento', 'destinatario.', false, 18) ?? '',
+          nome: texto(d, 'nome', 'destinatario.', true, 60),
+          indicadorIE: umDe(d, 'indicador_ie', 'destinatario.', ['1', '2', '9'] as const) ?? '9',
+          inscricaoEstadual: texto(d, 'inscricao_estadual', 'destinatario.', false, 14),
+          email: texto(d, 'email', 'destinatario.', false, 60),
+          endereco: enderecoNoExterior(d.endereco, 'destinatario.endereco.'),
+          exterior: exterior(d.exterior),
+        }
+      : {
+          documento: texto(d, 'documento', 'destinatario.', true, 18),
+          nome: texto(d, 'nome', 'destinatario.', true, 60),
+          indicadorIE: umDe(d, 'indicador_ie', 'destinatario.', ['1', '2', '9'] as const) ?? '9',
+          inscricaoEstadual: texto(d, 'inscricao_estadual', 'destinatario.', false, 14),
+          email: texto(d, 'email', 'destinatario.', false, 60),
+          endereco: endereco(d.endereco, 'destinatario.endereco.'),
+        }
+    let exportacao: PedidoNfe['exportacao'] = undefined
+    if (corpo.exportacao !== undefined && corpo.exportacao !== null) {
+      const e = obj(corpo.exportacao, 'exportacao')
+      campos(e, ['uf_embarque', 'local_embarque', 'local_despacho'], 'exportacao.')
+      exportacao = {
+        ufEmbarque: texto(e, 'uf_embarque', 'exportacao.', true, 2).toUpperCase(),
+        localEmbarque: texto(e, 'local_embarque', 'exportacao.', true, 60),
+        localDespacho: texto(e, 'local_despacho', 'exportacao.', false, 60),
+      }
     }
+    const importacao = corpo.importacao === undefined || corpo.importacao === null ? undefined : { di: declaracao(corpo.importacao) }
 
     if (!Array.isArray(corpo.itens) || corpo.itens.length === 0) throw new Recusa('VALIDATION_FAILED', 'itens deve ter pelo menos um item')
     if (corpo.itens.length > MAX_ITENS) throw new Recusa('VALIDATION_FAILED', `itens passa de ${MAX_ITENS}`)
@@ -205,6 +328,8 @@ export function lerPedidoNfe(corpo: unknown): LeituraNfe {
       ...(corpo.transportador === undefined || corpo.transportador === null ? {} : { transportador: transportador(corpo.transportador) }),
       ...(corpo.volumes === undefined || corpo.volumes === null ? {} : { volumes: volumes(corpo.volumes) }),
       informacoesComplementares: texto(corpo, 'informacoes_complementares', '', false, 2000),
+      ...(exportacao ? { exportacao } : {}),
+      ...(importacao ? { importacao } : {}),
     }
     return { ok: true, valor: { external_id: externalId, cnpj_emitente: cnpjEmitente, pedido } }
   } catch (error) {
