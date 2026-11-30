@@ -1737,6 +1737,7 @@
   $('fa-trocar-email').addEventListener('click', function () { telaLogin(); });
   $('fa-abrir-cartao').addEventListener('click', abrirCartao);
   $('fa-form-cartao').addEventListener('submit', trocarCartao);
+  nf.ligarValidade($('fa-cc-validade'));
   $('fa-trocar-plano').addEventListener('click', trocarPlano);
   $('fa-form-cert').addEventListener('submit', enviarCertificado);
   $('fa-abrir-fiscal').addEventListener('click', abrirFiscal);

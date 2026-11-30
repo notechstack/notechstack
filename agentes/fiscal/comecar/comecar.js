@@ -1162,6 +1162,7 @@
   });
   $('fc-trocar-email').addEventListener('click', function () { preencherEtapa1(nf.cadastro.ler()); irPara(1); });
   $('fc-form-3').addEventListener('submit', enviarPagamento);
+  nf.ligarValidade($('fc-cc-validade'));
   $('fc-seguir-sem-teste').addEventListener('click', function () { irPara(4); });
   $('fc-faixas').addEventListener('change', trocarFaixa);
   $('fc-modulos').addEventListener('change', trocarModulos);
