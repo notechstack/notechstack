@@ -5,6 +5,7 @@
 // acontecem no "confirmar", pelo motor (`createOrGetInvoice` e `requestCancel`).
 import { requestCancel } from '../cancel.js'
 import type { Db, Queryable } from '../db.js'
+import { competenciaBr, competenciaPorExtenso, conferirCompetencia, mesDoInstante, normalizarCompetencia } from '../competencia.js'
 import { lerInfoComplementar, MAX_INFO_COMPLEMENTAR, separarInfoComplementar } from '../info-complementar.js'
 import { createOrGetInvoice } from '../invoices.js'
 import { registrarSemEndereco, resolverEnderecoDoTomador, rotuloDoEndereco } from '../endereco-tomador.js'
@@ -378,6 +379,8 @@ type Conversa = {
   retencao_problema?: string | null
   /** `serv/infoCompl/xInfComp` da nota, já normalizada (info-complementar.ts). */
   informacoes_complementares?: string | null
+  /** Mês de competência pedido (`AAAA-MM`, competencia.ts), como lido; o resumo confere contra o mês da emissão. */
+  competencia?: string | null
   /** A pergunta das informações complementares já foi feita neste pedido (só uma vez). */
   info_perguntada?: boolean
   /** A pergunta está aberta: a próxima mensagem em texto livre é a informação complementar. */
@@ -551,6 +554,8 @@ export function textoDoResumo(
   semEndereco?: boolean,
   /** Avisos que não bloqueiam (ex.: locação de imóvel no Simples), antes da pergunta de emissão. */
   avisos: string[] = [],
+  /** Mês de competência `AAAA-MM`, só quando difere do mês da emissão (competencia.ts). */
+  competencia: string | null = null,
 ): string {
   return mensagem({
     titulo: 'Resumo da nota',
@@ -564,6 +569,7 @@ export function textoDoResumo(
       [
         campo('Serviço', `${formatarCodigoServico(servico.codigo)}${nomeDoServico ? ` ${nomeDoServico}` : ''}`),
         campo('Descrição na nota', servico.descricao),
+        competencia && campo('Competência', `${competenciaPorExtenso(competencia)} (${competenciaBr(competencia)})`),
         localPrestacao && campo('Local da prestação', localPrestacao),
         servico.obra && campo('Obra', rotuloDaObra(servico.obra)),
         ...(servico.locacao ? linhasDaLocacao(servico.locacao).map(comRotulo) : []),
@@ -696,6 +702,14 @@ function textoDoProblemaDeRetencao(ctx: Pick<Contexto, 'links'>, problema: strin
  * (com a descrição do código buscada no catálogo) ou o problema; com problema, o *confirmar* não emite.
  */
 async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string, conversa: Conversa): Promise<string[]> {
+  // Competência (competencia.ts): futura (E0015) ou antiga demais, o pedido fica em correção e a próxima mensagem diz o mês.
+  const competenciaLida = conversa.competencia ? conferirCompetencia(conversa.competencia, mesDoInstante(ctx.agora)) : null
+  if (competenciaLida && !competenciaLida.ok) {
+    await atualizarPedido(ctx.deps.db, pedidoId, 'confirmar', { ...conversa, corrigindo: true, retencao_problema: 'COMPETENCIA_INVALIDA' }, ctx.agora)
+    logEvent('agente.competencia_recusada', { request_id: pedidoId, tenant_id: tenantId })
+    return [textoDaCompetenciaRecusada(competenciaLida.erro)]
+  }
+  const competenciaDaNota = competenciaLida?.ok ? competenciaLida.competencia : null
   const tomador = conversa.tomador_nao_informado ? null : (conversa.tomador as TomadorDoPedido)
   const valor = conversa.valor as string
   const { rows } = await ctx.deps.db.query<Record<string, unknown>>(
@@ -815,6 +829,7 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
     endereco,
     semEndereco,
     naLocacao ? avisosDaLocacao(servico.codigo, regime) : [],
+    competenciaDaNota,
   )
   return perguntar ? [resumo, TEXTOS.perguntaInfoComplementar, TEXTOS.semInfoComplementar] : [resumo]
 }
@@ -920,6 +935,49 @@ function comLocalDoTexto(parsed: Parsed, texto: string): Parsed {
   if (!municipio_prestacao) return parsed
   const descricao = parsed.descricao ? parsed.descricao.replace(FRASE_DO_LOCAL, '').trim() || null : null
   return { ...parsed, descricao, municipio_prestacao }
+}
+
+/**
+ * "competência novembro", "competência 10/2026", "referente a outubro", "referente ao mês de 10/2026", "ref. nov/2026"
+ * (Betha, 30/11/2026): o mês de competência da nota, lido por código (a IA não lê). Só com a palavra-gatilho:
+ * "honorários de novembro" sozinho não muda a competência. A frase "competência …" sai da descrição.
+ */
+const MES_ESCRITO = String.raw`(\d{1,2}\s*[/.-]\s*\d{4}|\d{1,2}\s*\/\s*\d{2}\b|\d{4}-\d{1,2}|[a-zçã]{3,9}\.?(?:\s*(?:\/|-|\s+de\s+)\s*\d{4}|\s*\/\s*\d{2}\b)?)`
+const COMPETENCIA_NO_TEXTO = new RegExp(
+  String.raw`\b(?:compet[eê]ncia|referente\s+(?:a|ao|à)|ref\.?(?:\s+(?:a|ao))?|m[eê]s\s+de\s+refer[eê]ncia)\s*(?:m[eê]s\s+)?(?:de\s+|do\s+|:\s*|-\s*)?` + MES_ESCRITO,
+  'gi',
+)
+const FRASE_DA_COMPETENCIA = new RegExp(String.raw`[,;\s-]*\bcompet[eê]ncia\s*(?:m[eê]s\s+)?(?:de\s+|do\s+|:\s*|-\s*)?` + MES_ESCRITO, 'i')
+
+export function competenciaNoTexto(texto: string, agora: Date): string | null {
+  for (const m of texto.matchAll(COMPETENCIA_NO_TEXTO)) {
+    const mes = normalizarCompetencia(m[1].replace(/\s+/g, ' ').trim(), agora)
+    if (mes) return mes
+  }
+  return null
+}
+
+/** `parsed` com a competência escrita no texto; a frase "competência …" não fica na descrição. */
+function comCompetenciaDoTexto(parsed: Parsed, texto: string, agora: Date): Parsed {
+  const competencia = competenciaNoTexto(texto, agora)
+  if (!competencia) return parsed
+  const descricao = parsed.descricao ? parsed.descricao.replace(FRASE_DA_COMPETENCIA, '').trim() || null : null
+  return { ...parsed, descricao, competencia }
+}
+
+/** A competência que vai no payload: `null` no mês da emissão; inválida segue como está (o motor recusa). */
+function competenciaDoPedido(competencia: string | null | undefined, agora: Date): string | null {
+  if (!competencia) return null
+  const lida = conferirCompetencia(competencia, mesDoInstante(agora))
+  return lida.ok ? lida.competencia : competencia
+}
+
+/** Competência futura ou antiga demais: o pedido não sai e a próxima mensagem pode trazer o mês certo. */
+export function textoDaCompetenciaRecusada(erro: string): string {
+  return blocos(
+    `Não dá para emitir com essa competência: ${erro}.`,
+    'Me diga o mês certo, por exemplo: competência 11/2026. Ou responda *descartar*.',
+  )
 }
 
 /** Local da prestação do pedido: o código IBGE, a pergunta da UF (cidade homônima) ou o texto de recusa. */
@@ -1379,7 +1437,11 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
   let tokens: { entrada: number; saida: number }
   try {
     const resultado = await ctx.deps.interprete.interpretar(paraIa)
-    parsed = comSemTomadorDoTexto(comCidadeDaObra(comLocalDoTexto(comInfoComplementar(servicoSoSePedido(validarParsed(resultado.parsed), paraIa), infoEscrita), paraIa)), paraIa)
+    parsed = comCompetenciaDoTexto(
+      comSemTomadorDoTexto(comCidadeDaObra(comLocalDoTexto(comInfoComplementar(servicoSoSePedido(validarParsed(resultado.parsed), paraIa), infoEscrita), paraIa)), paraIa),
+      paraIa,
+      ctx.agora,
+    )
     tokens = {
       entrada: Math.max(0, Math.trunc(Number(resultado.tokens?.entrada) || 0)),
       saida: Math.max(0, Math.trunc(Number(resultado.tokens?.saida) || 0)),
@@ -1411,7 +1473,8 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
     const municipio_prestacao = parsed.municipio_prestacao ?? atual.servico?.municipio_prestacao_ibge ?? null
     const obra = juntarObra(atual.obra_rascunho, parsed.obra).rascunho
     const locacao = juntarLocacao(atual.locacao_rascunho, parsed.locacao)
-    await pedidoDeEmissao(ctx, { ...parsed, intencao: 'emitir', valor: parsed.valor ?? atual.valor ?? null, informacoes_complementares, municipio_prestacao, obra, locacao }, tokens, {
+    const competencia = parsed.competencia ?? atual.competencia ?? null
+    await pedidoDeEmissao(ctx, { ...parsed, intencao: 'emitir', valor: parsed.valor ?? atual.valor ?? null, informacoes_complementares, municipio_prestacao, obra, locacao, competencia }, tokens, {
       emitenteId: parsed.prestador ? undefined : pedido.tenant_id,
     })
     return true
@@ -1445,6 +1508,7 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
           municipio_prestacao: parsed.municipio_prestacao ?? atual.servico?.municipio_prestacao_ibge ?? null,
           obra: juntarObra(atual.obra_rascunho, parsed.obra).rascunho,
           locacao: juntarLocacao(atual.locacao_rascunho, parsed.locacao),
+          competencia: parsed.competencia ?? atual.competencia ?? null,
           intencao: 'emitir',
         },
         tokens,
@@ -1516,7 +1580,8 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
     await responder(ctx, textoDaLocacaoRecusada('LOCACAO_INDISPONIVEL'))
     return true
   }
-  if ((parsed.valor || parsed.descricao || retencaoNova || codigoNovo || infoNova || localNovo || obraNova || locacaoNova) && valor && (atual.tomador || atual.tomador_nao_informado) && atual.servico) {
+  const competenciaNova = parsed.competencia ?? null
+  if ((parsed.valor || parsed.descricao || retencaoNova || codigoNovo || infoNova || localNovo || obraNova || locacaoNova || competenciaNova) && valor && (atual.tomador || atual.tomador_nao_informado) && atual.servico) {
     const servico: ServicoDoPedido = {
       ...atual.servico,
       ...(parsed.descricao ? { descricao: parsed.descricao } : {}),
@@ -1533,10 +1598,11 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
       retencao_pedido,
       corrigindo: false,
       ...(infoNova ? { informacoes_complementares: infoNova, info_aberta: false } : {}),
+      ...(competenciaNova ? { competencia: competenciaNova } : {}),
       ...(obraNova ? { obra_rascunho: obraNova.rascunho } : {}),
       ...(locacaoNova ? { locacao_rascunho: locacaoNova } : {}),
     }
-    const mudou = [parsed.valor && 'valor', parsed.descricao && 'descricao', retencaoNova && 'retencao', codigoNovo && 'codigo', infoNova && 'info_complementar', localNovo && 'local', obraNova && 'obra', locacaoNova && 'locacao']
+    const mudou = [parsed.valor && 'valor', parsed.descricao && 'descricao', retencaoNova && 'retencao', codigoNovo && 'codigo', infoNova && 'info_complementar', localNovo && 'local', obraNova && 'obra', locacaoNova && 'locacao', competenciaNova && 'competencia']
       .filter(Boolean)
       .join(' e ')
     logEvent('agente.pedido_corrigido', { request_id: pedido.id, mudou })
@@ -1608,6 +1674,7 @@ async function confirmar(ctx: Contexto, pedido: Pedido): Promise<void> {
           retencao: pedido.conversa.retencao,
           endereco: pedido.conversa.endereco,
           informacoes_complementares: pedido.conversa.informacoes_complementares,
+          competencia: competenciaDoPedido(pedido.conversa.competencia, ctx.agora),
         },
       )
       const nota = await createOrGetInvoice(tx, pedido.tenant_id, { external_id: pedido.id, payload: payload as unknown as InvoicePayload })
@@ -1983,7 +2050,11 @@ async function novoPedido(ctx: Contexto, texto: string, escolhendo?: Pedido): Pr
   let tokens: { entrada: number; saida: number }
   try {
     const resultado = await ctx.deps.interprete.interpretar(paraIa)
-    parsed = comSemTomadorDoTexto(comCidadeDaObra(comLocalDoTexto(comInfoComplementar(servicoSoSePedido(validarParsed(resultado.parsed), paraIa), infoEscrita), paraIa)), paraIa)
+    parsed = comCompetenciaDoTexto(
+      comSemTomadorDoTexto(comCidadeDaObra(comLocalDoTexto(comInfoComplementar(servicoSoSePedido(validarParsed(resultado.parsed), paraIa), infoEscrita), paraIa)), paraIa),
+      paraIa,
+      ctx.agora,
+    )
     tokens = {
       entrada: Math.max(0, Math.trunc(Number(resultado.tokens?.entrada) || 0)),
       saida: Math.max(0, Math.trunc(Number(resultado.tokens?.saida) || 0)),
@@ -2189,6 +2260,7 @@ async function pedidoDeEmissao(
       emitente,
       retencao_pedido: retencaoDoParsed(parsed),
       ...(info ? { informacoes_complementares: info } : {}),
+      ...(parsed.competencia ? { competencia: parsed.competencia } : {}),
       ...rascunhoDaObra,
     }
     const id = await criarPedido(ctx, { kind: 'emitir', etapa: 'confirmar', parsed, tokens, conversa, tenantId, reusar: opcoes.reusar })
@@ -2215,6 +2287,7 @@ async function pedidoDeEmissao(
       emitente,
       retencao_pedido: retencaoDoParsed(parsed),
       ...(info ? { informacoes_complementares: info } : {}),
+      ...(parsed.competencia ? { competencia: parsed.competencia } : {}),
       ...rascunhoDaObra,
     }
     const id = await criarPedido(ctx, { kind: 'emitir', etapa: 'confirmar', parsed, tokens, conversa, tenantId, reusar: opcoes.reusar })
@@ -2232,6 +2305,7 @@ async function pedidoDeEmissao(
     emitente,
     retencao_pedido: retencaoDoParsed(parsed),
     ...(info ? { informacoes_complementares: info } : {}),
+    ...(parsed.competencia ? { competencia: parsed.competencia } : {}),
     ...rascunhoDaObra,
   }
   await criarPedido(ctx, { kind: 'emitir', etapa: 'dados_tomador', parsed, tokens, conversa, tenantId, reusar: opcoes.reusar })

@@ -14,6 +14,8 @@ export type VisaoNfse = {
   chave_acesso: string | null
   valor: string | null
   tomador_documento: string | null
+  /** Mês de competência `AAAA-MM` informado no pedido; `null` = o da emissão. */
+  competencia: string | null
   last_error_code: string | null
   last_error: string | null
   origem: 'api' | 'outra'
@@ -30,7 +32,7 @@ type LinhaNfse = {
   dps_numero: string | null
   xml_nfse: string | null
   chave_acesso: string | null
-  payload: { valor?: unknown; tomador?: { cpf?: string; cnpj?: string } } | null
+  payload: { valor?: unknown; tomador?: { cpf?: string; cnpj?: string }; competencia?: unknown } | null
   last_error_code: string | null
   last_error: string | null
   origem: string | null
@@ -59,6 +61,7 @@ function visaoDaLinha(r: LinhaNfse): VisaoNfse {
     chave_acesso: r.chave_acesso,
     valor: typeof r.payload?.valor === 'string' ? r.payload.valor : null,
     tomador_documento: tomador?.cpf ?? tomador?.cnpj ?? null,
+    competencia: typeof r.payload?.competencia === 'string' ? r.payload.competencia : null,
     last_error_code: r.last_error_code,
     last_error: r.last_error,
     origem: r.origem === 'api' ? 'api' : 'outra',

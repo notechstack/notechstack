@@ -117,7 +117,8 @@ describe('arquivo da planilha', () => {
       if (!planilha.ok) continue
       // O terceiro exemplo é a nota sem tomador (cpf_cnpj_tomador em branco, NAO INFORMADO), de 27/11/2026.
       expect(planilha.linhas).toHaveLength(3)
-      const itens = validarLinhas(planilha.linhas, contexto())
+      // O primeiro exemplo do modelo de emissão tem competência 11/2026 (30/11/2026): o relógio fica em dezembro.
+      const itens = validarLinhas(planilha.linhas, contexto({ agora: new Date('2026-12-01T12:00:00Z') }))
       expect(itens.map((i) => i.problema)).toEqual([null, null, null])
       expect(itens.map((i) => i.valor)).toEqual(['1500.00', '350.00', '150.00'])
       expect(itens[2].payload).toEqual({

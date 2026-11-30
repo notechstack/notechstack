@@ -22,6 +22,7 @@ import {
   type TomadorExterior,
 } from './exportacao-servico.js'
 import { DpsInvalidError, parseNbs } from './dps-builder.js'
+import { lerCompetencia } from './competencia.js'
 import { lerInfoComplementar, MAX_INFO_COMPLEMENTAR } from './info-complementar.js'
 import { lerMunicipioPrestacao } from './local-prestacao.js'
 import { lerObra, type Obra } from './obra.js'
@@ -54,6 +55,8 @@ export type InvoicePayload = {
   retencao?: Retencao
   /** `serv/infoCompl/xInfComp` (info-complementar.ts): dados bancários, observações. Ausente = sem o grupo. */
   informacoes_complementares?: string
+  /** Mês de competência `AAAA-MM` (competencia.ts), só quando anterior ao da emissão. Ausente = data da emissão. */
+  competencia?: string
 }
 
 export type NewInvoice = { external_id: string; payload: InvoicePayload; origem?: 'api' }
@@ -83,6 +86,8 @@ export type PedidoDaApi = {
   /** Ausente = o padrão de retenção da empresa. */
   retencao?: RetencaoDoPedido
   informacoes_complementares?: string
+  /** `AAAA-MM`, já conferida contra o mês do pedido; ausente = o da emissão. */
+  competencia?: string
 }
 
 export type ValidationResult =
@@ -190,12 +195,12 @@ function lerTomador(bruto: unknown): TomadorLido {
   return { ok: true, tomador: { documento: (cpf ?? cnpj) as string, nome, email, ...(endereco ? { endereco } : {}) } }
 }
 
-export function parseNewInvoice(body: unknown): ValidationResult {
+export function parseNewInvoice(body: unknown, agora: Date = new Date()): ValidationResult {
   const fail = (message: string): ValidationResult => ({ ok: false, code: 'VALIDATION_FAILED', message })
   if (!isObject(body)) return fail('o corpo deve ser um objeto JSON')
 
   const extra =
-    unknownField(body, ['external_id', 'cnpj_prestador', 'tomador', 'tomador_nao_informado', 'servico', 'valor', 'retencao', 'informacoes_complementares'], '') ??
+    unknownField(body, ['external_id', 'cnpj_prestador', 'tomador', 'tomador_nao_informado', 'servico', 'valor', 'retencao', 'informacoes_complementares', 'competencia'], '') ??
     (isObject(body.tomador) ? unknownField(body.tomador, ['cpf', 'cnpj', 'nif', 'motivo_sem_nif', 'nome', 'email', 'endereco', 'endereco_exterior'], 'tomador.') : null) ??
     (isObject(body.tomador) && isObject(body.tomador.endereco_exterior)
       ? unknownField(body.tomador.endereco_exterior, [...CAMPOS_ENDERECO_EXTERIOR], 'tomador.endereco_exterior.')
@@ -287,6 +292,11 @@ export function parseNewInvoice(body: unknown): ValidationResult {
   if (bruta !== undefined && bruta !== null && typeof bruta !== 'string') return fail('informacoes_complementares deve ser texto')
   const info = lerInfoComplementar(bruta)
   if (!info.ok) return fail(`informacoes_complementares deve ter até ${MAX_INFO_COMPLEMENTAR} caracteres`)
+  if (body.competencia !== undefined && body.competencia !== null && typeof body.competencia !== 'string') {
+    return fail('competencia deve ser texto no formato AAAA-MM (ex.: 2026-11)')
+  }
+  const competencia = lerCompetencia(body.competencia, agora)
+  if (!competencia.ok) return fail(competencia.erro)
 
   let retencao: RetencaoDoPedido | undefined
   if (body.retencao !== undefined && body.retencao !== null) {
@@ -316,6 +326,7 @@ export function parseNewInvoice(body: unknown): ValidationResult {
       valor,
       ...(retencao ? { retencao } : {}),
       ...(info.texto ? { informacoes_complementares: info.texto } : {}),
+      ...(competencia.competencia ? { competencia: competencia.competencia } : {}),
     },
   }
 }

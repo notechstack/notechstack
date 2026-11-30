@@ -554,6 +554,7 @@ components:
                       quantidade: { type: [integer, string], minimum: 1, maximum: 999, description: 'Ausente = 1' }
         valor: { type: [string, number], pattern: '^\d{1,12}(\.\d{1,2})?$', description: 'No sandbox, 1.11, 2.22 e 3.33 provocam erros (README, seção 15).' }
         informacoes_complementares: { type: string, maxLength: 2000 }
+        competencia: { type: string, example: '2026-11', description: 'Mês de competência (AAAA-MM; aceita 11/2026 e nov/2026). Ausente = a data da emissão. Nunca posterior ao mês da emissão (E0015); até 12 meses antes. A NFS-e sai com dCompet no último dia do mês.' }
         retencao:
           type: object
           additionalProperties: false
@@ -589,6 +590,7 @@ components:
         chave_acesso: { type: [string, 'null'] }
         valor: { type: [string, 'null'] }
         tomador_documento: { type: [string, 'null'] }
+        competencia: { type: [string, 'null'], description: 'AAAA-MM informado no pedido; null = o mês da emissão.' }
         last_error_code: { type: [string, 'null'] }
         last_error: { type: [string, 'null'] }
         origem: { type: string, enum: [api, outra] }

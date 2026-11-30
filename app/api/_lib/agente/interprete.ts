@@ -55,6 +55,8 @@ export type Parsed = {
   obra?: ObraEscrita | null
   /** Nota de aluguel (locacao-conversa.ts): tipo (imóvel ou bem móvel) e os dados como escritos. */
   locacao?: LocacaoEscrita | null
+  /** Mês de competência `AAAA-MM` ("competência novembro"), lido por código no texto (conversa.ts), não pela IA. */
+  competencia?: string | null
   intencao: Intencao
 }
 

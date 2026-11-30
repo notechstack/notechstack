@@ -46,7 +46,13 @@ export function payloadDaNota(
   tomador: TomadorDoPedido | null,
   servico: ServicoDoPedido,
   valor: string,
-  extra: { retencao?: Retencao | null; endereco?: EnderecoNacional | null; informacoes_complementares?: string | null } = {},
+  extra: {
+    retencao?: Retencao | null
+    endereco?: EnderecoNacional | null
+    informacoes_complementares?: string | null
+    /** Mês de competência `AAAA-MM` (competencia.ts); `null`/ausente = o da emissão (o payload fica sem a chave). */
+    competencia?: string | null
+  } = {},
 ) {
   const retencao = extra.retencao && (extra.retencao.iss || extra.retencao.inss) ? extra.retencao : null
   return {
@@ -73,6 +79,7 @@ export function payloadDaNota(
     valor,
     ...(retencao ? { retencao } : {}),
     ...(extra.informacoes_complementares ? { informacoes_complementares: extra.informacoes_complementares } : {}),
+    ...(extra.competencia ? { competencia: extra.competencia } : {}),
   }
 }
 

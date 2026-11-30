@@ -66,6 +66,7 @@ import { nbsExiste, resolverRtc, type Rtc } from './rtc/resolver.js'
 import type { SefinTenant } from './sefin.js'
 import { MOTIVO_RETENCAO_SEM_TOMADOR, problemaDoCodigoSemTomador } from './tomador-nao-informado.js'
 import { el, leaf } from './xml.js'
+import { dCompetDa } from './competencia.js'
 
 export const NFSE_NAMESPACE = 'http://www.sped.fazenda.gov.br/nfse'
 export const LEIAUTE_VERSAO = '1.01'
@@ -113,6 +114,8 @@ export type DpsPayload = {
   }
   /** `xInfComp` (TSDescInfCompl), já normalizado; `null` = sem o grupo `infoCompl`. */
   informacoes_complementares: string | null
+  /** Mês de competência (`AAAA-MM`, competencia.ts); `null` = a data da emissão. */
+  competencia: string | null
 }
 
 export class DpsInvalidError extends Error {
@@ -197,7 +200,14 @@ export function parseDpsPayload(payload: unknown): DpsPayload {
     valor,
     retencao: parseRetencao(payload.retencao, valor),
     informacoes_complementares: parseInfoComplementar(payload.informacoes_complementares),
+    competencia: parseCompetencia(payload.competencia),
   }
+}
+
+function parseCompetencia(bruto: unknown): string | null {
+  if (bruto === undefined || bruto === null) return null
+  if (typeof bruto !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(bruto)) throw new DpsInvalidError('competencia deve ser AAAA-MM')
+  return bruto
 }
 
 function parseExportacao(bruto: unknown): Exportacao | null {
@@ -508,6 +518,14 @@ export function buildDps({ tenant, serie, numero, payload, now, opcoes = OPCOES_
   const im = tenant.inscricao_municipal?.trim() || null
   if (im !== null && im.length > 15) throw new DpsInvalidError('inscrição municipal passa de 15 caracteres')
   const dhEmi = formatDhSaoPaulo(new Date(now.getTime() - DH_EMI_SKEW_MS))
+  // Competência (competencia.ts): sem ela, o dia da emissão; mês anterior, o último dia dele; futura, E0015.
+  let dCompet: string
+  try {
+    dCompet = dCompetDa(data.competencia, dhEmi.slice(0, 10))
+  } catch (error) {
+    if (error instanceof RangeError) throw new DpsInvalidError(error.message)
+    throw error
+  }
   const ibge = tenant.codigo_municipio_ibge
   // MEI (Anexo I v1.01): opSimpNac 2, sem regApTribSN (E0162), regEspTrib 0 (E0174) e sem pTotTribSN
   // (E0710); no lugar, indTotTrib 0 (não informar tributos aproximados, Decreto 8.264/2014).
@@ -672,7 +690,7 @@ export function buildDps({ tenant, serie, numero, payload, now, opcoes = OPCOES_
       leaf('verAplic', VER_APLIC),
       leaf('serie', serie),
       leaf('nDPS', String(numero)),
-      leaf('dCompet', dhEmi.slice(0, 10)),
+      leaf('dCompet', dCompet),
       leaf('tpEmit', '1'),
       ehNt009(leiaute) ? leaf('finNFSe', '0') : null,
       leaf('cLocEmi', ibge),

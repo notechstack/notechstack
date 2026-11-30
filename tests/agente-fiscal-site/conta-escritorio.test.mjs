@@ -468,6 +468,7 @@ test('Emitir: nota avulsa conferida antes de emitir e lote por planilha com conf
       empresa: { tenant_id: EMP_PRONTA, razao_social: 'PADARIA BOA LTDA', cnpj: '11444777000161' },
       tomador: { documento: '52998224725', tipo: 'cpf', nome: 'Maria Tomadora', email: 'maria@tomador.test' },
       servico: { codigo: '170201', nome: 'Contabilidade', descricao: 'Honorários de novembro' },
+      competencia: { mes: '2026-11', texto: '11/2026' },
       valor: '350.00', valor_texto: 'R$ 350,00'
     },
     bloqueio: null,
@@ -482,6 +483,7 @@ test('Emitir: nota avulsa conferida antes de emitir e lote por planilha com conf
     ],
     problemas: [{ linha: 4, codigo: 'CERT_EXPIRED', motivo: 'o certificado A1 de OFICINA RAPIDA LTDA venceu' }],
     franquia: { limite: 500, no_mes: 499, acima: 1 },
+    competencias: 'Competência: 11/2026 (2 notas).',
     resumo_texto: 'Li a planilha novembro.csv: 3 linhas.'
   };
   const p = await painel({
@@ -532,18 +534,21 @@ test('Emitir: nota avulsa conferida antes de emitir e lote por planilha com conf
   await p.preencher('fa-av-email', 'maria@tomador.test');
   await p.preencher('fa-av-valor', '350');
   await p.preencher('fa-av-descricao', 'Honorários de novembro');
+  // Competência (Betha, 30/11/2026): o seletor de mês nunca passa do mês de hoje.
+  assert.match(p.$('fa-av-competencia').max, /^\d{4}-\d{2}$/);
+  await p.preencher('fa-av-competencia', '2026-11');
   await p.enviar('fa-form-avulsa');
   assert.deepEqual(p.rede.de('app:emissao:avulsa_conferir')[0].corpo, {
     tenant_id: EMP_PRONTA, documento: '529.982.247-25', nome: 'Maria Tomadora', email: 'maria@tomador.test', valor: '350',
-    codigo: '170201', descricao: 'Honorários de novembro', retem_iss: false, retem_inss: false, acao: 'avulsa_conferir',
-    informacoes_complementares: '', municipio_prestacao: '',
+    codigo: '170201', descricao: 'Honorários de novembro', acao: 'avulsa_conferir',
+    informacoes_complementares: '', municipio_prestacao: '', competencia: '2026-11',
     // Endereço do cliente (opcional; Bragantina, 24/11/2026): em branco, o servidor usa o da Receita (CNPJ) ou nenhum (CPF).
     tomador_cep: '', tomador_logradouro: '', tomador_numero: '', tomador_complemento: '', tomador_bairro: '', tomador_municipio: ''
   });
   assert.ok(p.visivel('fa-av-resumo'));
   assert.equal(p.visivel('fa-form-avulsa'), false);
   const doResumo = p.texto('fa-av-resumo');
-  for (const s of ['PADARIA BOA LTDA · 11.444.777/0001-61', 'Maria Tomadora', '529.982.247-25', 'maria@tomador.test', '17.02.01 Contabilidade', 'Honorários de novembro', 'R$ 350,00', 'Já há uma nota igual neste mês']) {
+  for (const s of ['PADARIA BOA LTDA · 11.444.777/0001-61', 'Maria Tomadora', '529.982.247-25', 'maria@tomador.test', '17.02.01 Contabilidade', 'Honorários de novembro', 'R$ 350,00', 'Competência', '11/2026 (diferente do mês da emissão)', 'Já há uma nota igual neste mês']) {
     assert.ok(doResumo.includes(s), `"${s}" no resumo`);
   }
   assert.equal(p.rede.de('app:emissao:avulsa_emitir').length, 0, 'só emite no segundo clique');
@@ -570,7 +575,7 @@ test('Emitir: nota avulsa conferida antes de emitir e lote por planilha com conf
   assert.equal(p.texto('fa-lote-resumo-titulo'), 'Planilha novembro.csv: 3 linhas');
   assert.deepEqual(['fa-lote-linhas', 'fa-lote-prontas', 'fa-lote-total', 'fa-lote-problemas-n'].map((id) => p.texto(id)), ['3', '2', 'R$ 1.150', '1']);
   assert.match(p.texto('fa-lote-empresas'), /PADARIA BOA LTDA: 1 nota, R\$ 1\.000/);
-  assert.equal(p.texto('fa-lote-franquia'), 'Franquia: com estas notas, o mês chega a 501 notas, 1 acima das 500 do seu plano. As notas saem normalmente.');
+  assert.match(p.texto('fa-lote-franquia'), /^Franquia: com estas notas, o mês chega a 501 notas, 1 acima das 500 do seu plano\. As notas saem normalmente\.\s*Competência: 11\/2026 \(2 notas\)\.$/);
   assert.deepEqual([...p.$('fa-lote-problemas').querySelectorAll('td')].map((td) => p.texto(td)), ['4', 'o certificado A1 de OFICINA RAPIDA LTDA venceu']);
   assert.equal(p.texto('fa-lote-confirmar'), 'Emitir as 2 notas prontas');
   assert.equal(p.rede.de('app:emissao:lote_confirmar').length, 0);
