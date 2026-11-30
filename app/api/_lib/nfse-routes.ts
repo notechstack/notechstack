@@ -442,7 +442,12 @@ async function prepararNfse(
       exportacao,
     },
     pedido.valor,
-    { retencao: resolvida.retencao, endereco, informacoes_complementares: pedido.informacoes_complementares ?? null },
+    {
+      retencao: resolvida.retencao,
+      endereco,
+      informacoes_complementares: pedido.informacoes_complementares ?? null,
+      competencia: pedido.competencia ?? null,
+    },
   )
   // NBS e IBS/CBS (dps-builder.ts) não passam por payloadDaNota, que é do agente; entram aqui.
   const payload = { ...base, servico: { ...base.servico, ...rtc } } as unknown as InvoicePayload

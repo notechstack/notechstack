@@ -1193,7 +1193,7 @@
   var EMISSAO = '/v1/fiscal/emissao';
   var em = { carregado: false, empresas: [], modelos: {}, pedidoModelos: 0, seletor: null, pedido: null, chave: null, lote: null };
   var moldeSeletorAvulsa = $('fa-av-seletor').cloneNode(true);
-  var CAMPO_AVULSA = { tenant_id: 'fa-av-empresa', documento: 'fa-av-documento', nome: 'fa-av-nome', email: 'fa-av-email', valor: 'fa-av-valor', codigo: 'fa-av-codigo', descricao: 'fa-av-descricao', informacoes_complementares: 'fa-av-info', municipio_prestacao: 'fa-av-local', obra: 'fa-av-obra', endereco: 'fa-av-end', locacao: 'fa-av-loc', aliquota_iss: 'fa-av-aliquota-iss', inss: 'fa-av-inss', retencao: 'fa-av-retem-iss', exterior: 'fa-av-ext', exportacao: 'fa-av-exp', nbs: 'fa-av-exp-nbs' };
+  var CAMPO_AVULSA = { tenant_id: 'fa-av-empresa', documento: 'fa-av-documento', nome: 'fa-av-nome', email: 'fa-av-email', valor: 'fa-av-valor', codigo: 'fa-av-codigo', descricao: 'fa-av-descricao', informacoes_complementares: 'fa-av-info', competencia: 'fa-av-competencia', municipio_prestacao: 'fa-av-local', obra: 'fa-av-obra', endereco: 'fa-av-end', locacao: 'fa-av-loc', aliquota_iss: 'fa-av-aliquota-iss', inss: 'fa-av-inss', retencao: 'fa-av-retem-iss', exterior: 'fa-av-ext', exportacao: 'fa-av-exp', nbs: 'fa-av-exp-nbs' };
   var retAv = formRetencao('fa-av', { inssLivre: true, aoMudar: function () { if (!$('fa-av-resumo').hidden) fecharResumoAvulsa(); } });
   var BOTAO_RELATORIOS = ' <button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-ir-aba="relatorios">Ver em Relatórios</button>';
 
@@ -1376,6 +1376,7 @@
       tenant_id: $('fa-av-empresa').value, documento: $('fa-av-documento').value, nome: $('fa-av-nome').value,
       email: $('fa-av-email').value, valor: $('fa-av-valor').value, codigo: em.seletor ? em.seletor.valor() : '',
       descricao: $('fa-av-descricao').value, informacoes_complementares: $('fa-av-info').value,
+      competencia: $('fa-av-competencia').value,
       municipio_prestacao: $('fa-av-local').value
     };
     if (!$('fa-av-obra').hidden) CAMPOS_DA_OBRA.forEach(function (k) { corpo['obra_' + k] = $('fa-av-obra-' + k).value; });
@@ -1482,6 +1483,8 @@
       // Locação: "Tipo: locação de imóvel residencial (99.03.01), sem ISS", "Imóvel: …", "Bem: …".
       .concat((s.locacao || []).map(function (l) { var i = l.indexOf(': '); return i > 0 ? [l.slice(0, i), l.slice(i + 2)] : ['Locação', l]; }))
       .concat([['Valor', s.valor_texto]])
+      // Competência: só quando não é o mês da emissão.
+      .concat(s.competencia ? [['Competência', s.competencia.texto + ' (diferente do mês da emissão)']] : [])
       .concat(linhasRetencaoDoResumo(s)).concat(s.informacoes_complementares ? [['Informações complementares', s.informacoes_complementares]] : []));
     var avisos = (d.bloqueio ? ['<p class="nf-aviso nf-aviso--erro" role="status">' + nf.esc('Não dá para emitir: ' + d.bloqueio.motivo + '.') + '</p>'] : [])
       .concat((d.avisos || []).map(function (a) { return '<p class="nf-aviso nf-aviso--info">' + nf.esc(a) + '</p>'; }));
@@ -1588,6 +1591,7 @@
     var semEnd = d.sem_endereco || [];
     var avisosLote = [];
     if (f.acima > 0) avisosLote.push('Franquia: com estas notas, o mês chega a ' + plural(f.no_mes + d.prontas, 'nota', 'notas') + ', ' + f.acima.toLocaleString('pt-BR') + ' acima das ' + f.limite.toLocaleString('pt-BR') + ' do seu plano. As notas saem normalmente.');
+    if (d.competencias) avisosLote.push(d.competencias);
     if (semEnd.length) avisosLote.push('Sem endereço do cliente: ' + plural(semEnd.length, 'nota sai', 'notas saem') + ' sem o endereço' + (semEnd.length <= 10 ? ' (' + (semEnd.length === 1 ? 'linha ' : 'linhas ') + semEnd.join(', ') + ')' : '') + ', porque não achei o CNPJ na Receita agora. Para pôr o endereço, preencha as colunas tomador_* e envie de novo.');
     nf.aviso($('fa-lote-franquia'), avisosLote.map(nf.esc).join('<br>'), 'info');
     var problemas = d.problemas || [];
@@ -1643,6 +1647,8 @@
   $('fa-av-sem-tomador').addEventListener('change', function () { fecharResumoAvulsa(); atualizarSemTomador(); });
   $('fa-av-exterior').addEventListener('change', function () { fecharResumoAvulsa(); atualizarExterior(); });
   $('fa-av-info').addEventListener('input', contarInfoAvulsa);
+  // Competência: nunca depois do mês de hoje (a Sefin recusa, E0015).
+  (function () { var d = new Date(); $('fa-av-competencia').max = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); })();
   $('fa-av-local').addEventListener('focus', carregarMunicipios);
   $('fa-av-end-municipio').addEventListener('focus', carregarMunicipios);
   // O seletor de código é recriado a cada empresa ou modelo: a escuta fica no formulário.

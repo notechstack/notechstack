@@ -93,6 +93,7 @@ describe('o arquivo que o agente manda', () => {
       'valor', 'descricao', 'iss_retido', 'inss_retido', 'codigo_servico', 'municipio_prestacao',
       'obra_cep', 'obra_logradouro', 'obra_numero', 'obra_complemento', 'obra_bairro', 'obra_cno',
       'tomador_cep', 'tomador_logradouro', 'tomador_numero', 'tomador_complemento', 'tomador_bairro', 'tomador_municipio_ibge',
+      'competencia',
     ])
     expect(planilha.linhas).toHaveLength(3)
     expect(planilha.linhas[2].celulas.nome_tomador).toBe('NAO INFORMADO')

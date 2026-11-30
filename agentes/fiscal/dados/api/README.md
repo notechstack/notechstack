@@ -294,6 +294,7 @@ A **NF-e não aceita procuração**: para emitir NF-e, a empresa precisa do pró
   "chave_acesso": "35503082112223330001810000000000000126110000000571",
   "valor": "150.00",
   "tomador_documento": "52998224725",
+  "competencia": null,
   "last_error_code": null,
   "last_error": null,
   "origem": "api",
@@ -327,6 +328,7 @@ A **NF-e não aceita procuração**: para emitir NF-e, a empresa precisa do pró
 | `tomador.endereco_exterior` | objeto | com `nif`/`motivo_sem_nif` | `{ "pais" (ISO de 2 letras, ex. `"US"`, diferente de `BR`), "codigo_postal", "cidade", "estado", "logradouro", "numero", "complemento" (opcional), "bairro" }`. |
 | `servico.exportacao` | objeto | exportação | **NFS-e de exportação de serviço** (ISS: exportação, `tribISSQN 3`, sem retenção). `{ "modo_prestacao" (1 transfronteiriço, 2 consumo no Brasil, 3 movimento temporário de pessoas, 4 consumo no exterior, 5 concomitante; 4 e 5 só no leiaute da NT 009), "moeda" (`"USD"`, `"EUR"`... ou o código do BACEN, `"220"`), "valor_moeda" (valor na moeda; obrigatório no leiaute de produção atual), "vinculo" (0 a 6, padrão 0), "pais_prestacao" (ISO, se prestado no exterior), "pais_resultado" (ISO; padrão o país do tomador), "numero_fatura", "contrato_cambio", "mecanismo_prestador" (padrão 01), "mecanismo_tomador" (padrão 01), "movimentacao_bens" (padrão 1), "declaracao", "enviar_mdic" (true/false) }`. Exige a NBS (`servico.nbs`, a padrão da empresa ou a do código). Códigos com ISS devido no local da prestação, prestados no Brasil, não são exportação para a Sefin (`422`, `motivo: "EXPORTACAO_ISS_NO_LOCAL"`). |
 | `informacoes_complementares` | string | não | Até 2.000 caracteres (dados bancários, observações). Vai no campo de informações complementares da NFS-e. |
+| `competencia` | string | não | Mês de competência da NFS-e, `"AAAA-MM"` (aceita também `"11/2026"` e `"nov/2026"`). Para emitir no começo do mês a nota do mês anterior (ex.: em 01/12/2026, `"2026-11"`). Ausente = a data da emissão. A NFS-e sai com a competência no último dia do mês informado. Mês posterior ao da emissão é recusado (a Sefin rejeita, E0015); aceita até 12 meses para trás. Na resposta, `competencia` volta `null` quando é o próprio mês da emissão. |
 | `valor` | string | sim | Valor do serviço, positivo, até 2 casas. |
 | `retencao` | objeto | não | Ver abaixo. Ausente = padrão da empresa. |
 

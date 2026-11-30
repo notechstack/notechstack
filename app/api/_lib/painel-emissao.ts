@@ -55,12 +55,14 @@ import {
   notasDoMes,
   notasIguaisDoMes,
   reaisDeCentavos,
+  textoDasCompetencias,
   tipoDaPlanilha,
   type Empresa,
   type LoteLido,
 } from './agente/lote.js'
 import { normalizarEmail } from './agente/normalizacao.js'
 import { payloadDaNota } from './agente/notas.js'
+import { competenciaBr, lerCompetencia } from './competencia.js'
 import { lerInfoComplementar } from './info-complementar.js'
 import { planoDeEscritorio } from './agente/planos.js'
 import type { InvoicePayload } from './validation.js'
@@ -166,6 +168,8 @@ export type PedidoDoPainel = {
   descricao: string
   /** "Informações complementares (opcional)", já normalizada (info-complementar.ts); `null` = sem. */
   informacoes_complementares: string | null
+  /** "Competência": mês `AAAA-MM` anterior ao da emissão (competencia.ts); `null` = o mês da emissão. */
+  competencia?: string | null
   /** "Local da prestação (opcional)": IBGE; `null` = o município da empresa (também quando é o mesmo). */
   municipio_prestacao_ibge: string | null
   /** "Dados da obra": só nos códigos de construção civil (E0370), onde são obrigatórios; `null` nos demais. */
@@ -195,6 +199,7 @@ export type CampoDoPainel =
   | 'codigo'
   | 'descricao'
   | 'informacoes_complementares'
+  | 'competencia'
   | 'municipio_prestacao'
   | 'obra'
   | 'locacao'
@@ -218,6 +223,7 @@ const texto = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').tr
 export function lerPedido(
   corpo: Record<string, unknown>,
   empresa: (Pick<Empresa, 'codigo_servico_nacional'> & Partial<Pick<Empresa, 'codigo_municipio_ibge' | 'cnpj'>>) | null,
+  agora: Date = new Date(),
 ): LeituraDoPedido {
   const falha = (campo: CampoDoPainel, mensagem: string): LeituraDoPedido => ({ ok: false, campo, mensagem })
   const tenantId = texto(corpo.tenant_id)
@@ -289,6 +295,9 @@ export function lerPedido(
   if (descricao.length > 2000) return falha('descricao', 'A descrição passa de 2.000 caracteres.')
   const info = lerInfoComplementar(corpo.informacoes_complementares)
   if (!info.ok) return falha('informacoes_complementares', 'As informações complementares passam de 2.000 caracteres.')
+  // Competência: o seletor de mês manda `AAAA-MM`; vazio = o mês da emissão.
+  const competencia = lerCompetencia(typeof corpo.competencia === 'string' ? corpo.competencia : null, agora)
+  if (!competencia.ok) return falha('competencia', `Competência: ${competencia.erro}.`)
   // Local da prestação: "Campinas/SP" (da lista do campo) ou o código IBGE; o mesmo da empresa fica de fora.
   const localEscrito = texto(corpo.municipio_prestacao)
   let municipio_prestacao_ibge: string | null = null
@@ -442,6 +451,7 @@ export function lerPedido(
       codigo,
       descricao: descricao || DESCRICAO_PADRAO,
       informacoes_complementares: info.texto,
+      competencia: competencia.competencia,
       municipio_prestacao_ibge,
       obra,
       locacao,
@@ -457,7 +467,7 @@ function payloadDoPedido(p: PedidoDoPainel, retencao: Retencao | null = null, en
     p.tomadorNaoInformado ? null : { documento: p.documento, nome: p.nome, email: p.email, exterior: p.exterior ?? null },
     { codigo: p.codigo, descricao: p.descricao, municipio_prestacao_ibge: p.municipio_prestacao_ibge, obra: p.obra, locacao: p.locacao ?? null, exportacao: p.exportacao ?? null },
     p.valor,
-    { retencao, endereco, informacoes_complementares: p.informacoes_complementares },
+    { retencao, endereco, informacoes_complementares: p.informacoes_complementares, competencia: p.competencia ?? null },
   )
   // A NBS só entra na exportação (E0318); nas outras notas o payload fica como antes.
   return p.nbs ? { ...base, servico: { ...base.servico, nbs: p.nbs } } : base
@@ -580,7 +590,7 @@ async function modelos(ctx: Contexto, b: Record<string, unknown>): Promise<Respo
 async function avulsa(ctx: Contexto, b: Record<string, unknown>, emitir: boolean): Promise<Response> {
   const empresa = ctx.empresas.find((e) => e.id === b.tenant_id) ?? null
   if (empresa && !empresa.active) return errorResponse('VALIDATION_FAILED', `${empresa.razao_social} está desativada.`, { campo: 'tenant_id' })
-  const lido = lerPedido(b, empresa)
+  const lido = lerPedido(b, empresa, ctx.agora)
   if (!lido.ok) return errorResponse('VALIDATION_FAILED', lido.mensagem, { campo: lido.campo })
   const pedido = lido.pedido
   const emp = empresa as Empresa
@@ -667,6 +677,8 @@ async function avulsa(ctx: Contexto, b: Record<string, unknown>, emitir: boolean
       tomador_rotulo: pedido.tomadorNaoInformado ? ROTULO_TOMADOR_NAO_INFORMADO : null,
       servico: { codigo: pedido.codigo, nome: nomeDoServico, descricao: pedido.descricao },
       informacoes_complementares: pedido.informacoes_complementares,
+      // Só quando difere do mês da emissão: `{ mes: 'AAAA-MM', texto: '11/2026' }`.
+      competencia: pedido.competencia ? { mes: pedido.competencia, texto: competenciaBr(pedido.competencia) } : null,
       local_prestacao: pedido.municipio_prestacao_ibge
         ? { ibge: pedido.municipio_prestacao_ibge, nome: rotuloMunicipio(pedido.municipio_prestacao_ibge), iss_no_local: issNoLocalDaPrestacao(pedido.codigo) }
         : null,
@@ -753,6 +765,8 @@ export function resumoDoLote(lido: LoteLido) {
     franquia: { limite: lido.franquia.limite, no_mes: lido.franquia.noMes, acima },
     /** Linhas prontas de CNPJ que saem sem endereço (a Receita não achou agora). */
     sem_endereco: prontas.filter((i) => i.semEndereco).map((i) => i.linha),
+    /** "Competência: 11/2026 (69 notas)." quando alguma nota sai com competência diferente do mês da emissão. */
+    competencias: textoDasCompetencias(prontas),
     resumo_texto: lido.resumo,
   }
 }

@@ -11,6 +11,7 @@ import type { Db, Queryable } from '../db.js'
 import { lerEnderecoEscrito, registrarSemEndereco } from '../endereco-tomador.js'
 import { createOrGetInvoice } from '../invoices.js'
 import { CODIGOS_COM_EVENTO, issNoLocalDaPrestacao, motivoDoLocal, PROBLEMAS_DE_LOCAL, problemaDoLocal, resolverMunicipio } from '../local-prestacao.js'
+import { competenciaBr, conferirCompetencia, MESES_RETROATIVOS, mesDoInstante, normalizarCompetencia } from '../competencia.js'
 import { parseNbs } from '../dps-builder.js'
 import {
   lerExportacao,
@@ -91,6 +92,8 @@ const MAX_XLSX_DESCOMPACTADO = 60 * 1024 * 1024
 // `tomador_codigo_postal`, `tomador_cidade` e `tomador_estado`. A linha vira nota de exportação com `exportacao_modo`
 // (1 a 5), `exportacao_moeda` (USD, EUR... ou o código do BACEN), `exportacao_valor_moeda`, `exportacao_vinculo` (0 a 6,
 // vazio = sem vínculo), `exportacao_pais_prestacao` (vazio = prestado no Brasil) e `nbs` (vazio = a NBS do código).
+// `competencia` (Betha e Fácil Contabilidade, 30/11/2026; competencia.ts), opcional, por linha: o mês do serviço
+// (`11/2026`, `2026-11`, `nov/2026`); vazia = o mês da emissão. Nunca depois do mês da emissão (E0015).
 export const CAMPOS = [
   'cnpj_prestador',
   'cpf_cnpj_tomador',
@@ -141,6 +144,7 @@ export const CAMPOS = [
   'exportacao_vinculo',
   'exportacao_pais_prestacao',
   'nbs',
+  'competencia',
 ] as const
 export type Campo = (typeof CAMPOS)[number]
 
@@ -178,6 +182,9 @@ export const CODIGOS_DE_PROBLEMA = [
   'EXPORTACAO_OBRA',
   'EXPORTACAO_EVENTO',
   'EXPORTACAO_LOCACAO',
+  'COMPETENCIA_INVALIDA',
+  'COMPETENCIA_FUTURA',
+  'COMPETENCIA_ANTIGA',
   ...PROBLEMAS_DE_LOCAL,
   ...PROBLEMAS_DE_RETENCAO,
 ] as const
@@ -499,6 +506,7 @@ export function textoDasColunas(p: { desconhecidas: string[]; faltando: Campo[];
           'inss_retido (opcional)',
           'codigo_servico (opcional: o código da lista nacional, como 04.03.01; vazio = o do cliente ou o da empresa)',
           'municipio_prestacao (opcional: a cidade onde o serviço foi prestado, como Campinas/SP, ou o código IBGE; vazio = a cidade da empresa)',
+          'competencia (opcional: o mês do serviço, como 11/2026; vazio = o mês da emissão)',
         ]),
       ],
       'Nas notas de construção civil, também obra_cep, obra_logradouro, obra_numero, obra_complemento (opcional) e obra_bairro, ou obra_cno.',
@@ -619,6 +627,8 @@ export type ContextoDoLote = {
   jaEmitidas: Set<string>
   /** Códigos da lista nacional de serviços. Ausente (lista fora do ar): o código da linha só tem o formato conferido. */
   codigosDaLista?: Set<string> | null
+  /** Relógio da leitura, para conferir a coluna `competencia`. Ausente = agora. */
+  agora?: Date
 }
 
 export type ItemDoLote = {
@@ -699,6 +709,10 @@ export function validarLinhas(linhas: LinhaLida[], ctx: ContextoDoLote): ItemDoL
     if (emailEscrito && !email) return falha('EMAIL_INVALIDO', empresa.id)
     const descricaoEscrita = textoDaCelula(celulas.descricao)
     if (descricaoEscrita.length > 2000) return falha('DESCRICAO_LONGA', empresa.id)
+    // Competência: o mês do serviço; vazia ou o mês da emissão = como antes (a chave não vai no payload).
+    const competenciaLida = lerCompetenciaDaCelula(celulas.competencia, ctx.agora ?? new Date())
+    if (typeof competenciaLida === 'object' && competenciaLida !== null) return falha(competenciaLida.problema, empresa.id)
+    const competencia = competenciaLida
     const pedidoDeRetencao = lerRetencaoDaLinha(celulas)
     if (pedidoDeRetencao === 'ISS_RETIDO_INVALIDO') return falha('ISS_RETIDO_INVALIDO', empresa.id)
     // Exportação: sem retenção (E0580); o padrão da empresa não vale.
@@ -861,6 +875,7 @@ export function validarLinhas(linhas: LinhaLida[], ctx: ContextoDoLote): ItemDoL
     const base = payloadDaNota(semTomador ? null : { documento, nome, email: email ?? modelo?.email ?? null, exterior }, servico, valor, {
       retencao: exterior ? null : retencaoDaNota,
       endereco: enderecoEscrito.endereco,
+      competencia,
     })
     // A NBS da linha só entra na exportação (as outras linhas saem como antes).
     const payload: Record<string, unknown> = nbs ? { ...base, servico: { ...base.servico, nbs } } : base
@@ -877,7 +892,7 @@ export function validarLinhas(linhas: LinhaLida[], ctx: ContextoDoLote): ItemDoL
     // Sem tomador não há "mesmo tomador": a checagem de repetida e de já emitida no mês não vale.
     if (semTomador) return pronta(bloqueio ?? null)
     // Tomador do exterior: a chave usa o NIF (ou o nome, sem NIF); não há nota do mês com essa chave no banco.
-    const chave = chaveDaNota(empresa.id, exterior ? `ext:${exterior.nif ?? exterior.nome}` : documento, centavosDe(valor), codigo)
+    const chave = chaveDaNota(empresa.id, exterior ? `ext:${exterior.nif ?? exterior.nome}` : documento, centavosDe(valor), codigo, competencia)
     const anterior = primeiraLinha.get(chave)
     if (anterior === undefined) primeiraLinha.set(chave, linha)
 
@@ -886,6 +901,23 @@ export function validarLinhas(linhas: LinhaLida[], ctx: ContextoDoLote): ItemDoL
     if (ctx.jaEmitidas.has(chave)) return pronta('JA_EMITIDA_NO_MES')
     return pronta(null)
   })
+}
+
+/**
+ * A coluna `competencia`: `AAAA-MM` quando é mês anterior ao da emissão, `null` quando vazia ou no próprio mês, ou o
+ * problema da linha. Célula de data do Excel (`Date`) vale pelo mês; número (data serial sem formato) não é aceito.
+ */
+export function lerCompetenciaDaCelula(celula: Celula | undefined, agora: Date): string | null | { problema: 'COMPETENCIA_INVALIDA' | 'COMPETENCIA_FUTURA' | 'COMPETENCIA_ANTIGA' } {
+  if (celula === null || celula === undefined || celula === '') return null
+  // Data serial do Excel numa célula sem formato de data (46327 = 01/11/2026).
+  const serial = typeof celula === 'number' && celula > 30000 && celula < 80000 ? new Date(Math.round((celula - 25569) * 86400_000)) : null
+  const bruto = celula instanceof Date ? celula : serial ?? textoDaCelula(celula)
+  if (bruto === '') return null
+  const mes = normalizarCompetencia(bruto, agora)
+  if (!mes) return { problema: 'COMPETENCIA_INVALIDA' }
+  const lida = conferirCompetencia(mes, mesDoInstante(agora))
+  if (lida.ok) return lida.competencia
+  return { problema: mes > mesDoInstante(agora) ? 'COMPETENCIA_FUTURA' : 'COMPETENCIA_ANTIGA' }
 }
 
 /**
@@ -1022,6 +1054,12 @@ export function motivoDoProblema(codigo: string, d: { empresa?: string | null; i
       return 'dados da locação inválidos: confira imovel_cidade (cidade com UF), imovel_cep (8 dígitos), imovel_copropriedade (até 100) com imovel_valor_total, imovel_vencimento (data), bem_ncm (8 dígitos) e bem_quantidade (1 a 999)'
     case 'LOCACAO_COM_ISS':
       return 'locação não tem ISS (não incidência): deixe iss_retido vazio ou "não"'
+    case 'COMPETENCIA_INVALIDA':
+      return 'competencia não reconhecida: escreva o mês e o ano, como 11/2026, 2026-11 ou nov/2026 (vazia = o mês da emissão)'
+    case 'COMPETENCIA_FUTURA':
+      return 'competencia depois do mês da emissão: a Sefin não aceita competência futura (E0015)'
+    case 'COMPETENCIA_ANTIGA':
+      return `competencia muito antiga: aceito até ${MESES_RETROATIVOS} meses antes do mês da emissão`
     case 'EXTERIOR_COM_DOCUMENTO':
       return 'tomador do exterior não tem CPF/CNPJ: com nif_tomador, motivo_sem_nif ou pais_tomador, deixe cpf_cnpj_tomador vazio'
     case 'EXTERIOR_INVALIDO':
@@ -1114,6 +1152,23 @@ export function textoDosCodigos(prontas: ItemDoLote[]): string | null {
   return `Códigos de serviço: ${[...porCodigo].map(([c, n]) => `${formatar(c)} (${plural(n, 'nota', 'notas')})`).join(', ')}.`
 }
 
+/**
+ * "Competência: 11/2026 (69 notas)." quando alguma nota pronta tem competência diferente do mês da emissão; as do mês
+ * da emissão entram como "o mês da emissão".
+ */
+export function textoDasCompetencias(prontas: ItemDoLote[]): string | null {
+  const porMes = new Map<string, number>()
+  for (const i of prontas) {
+    const c = (i.payload as { competencia?: string }).competencia ?? ''
+    porMes.set(c, (porMes.get(c) ?? 0) + 1)
+  }
+  if (!porMes.size || (porMes.size === 1 && porMes.has(''))) return null
+  const partes = [...porMes]
+    .sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)))
+    .map(([c, n]) => `${c ? competenciaBr(c) : 'o mês da emissão'} (${plural(n, 'nota', 'notas')})`)
+  return `Competência: ${partes.join(', ')}.`
+}
+
 /** Notas prontas de CNPJ cujo endereço a Receita não deu agora: saem sem o endereço do tomador. */
 export function textoSemEndereco(prontas: ItemDoLote[]): string | null {
   const linhas = prontas.filter((i) => i.semEndereco).map((i) => i.linha)
@@ -1146,6 +1201,8 @@ export function textoDoResumoDoLote(dados: {
   if (retencoes) numeros.push(comRotulo(retencoes))
   const codigos = textoDosCodigos(prontas)
   if (codigos) numeros.push(comRotulo(codigos))
+  const competencias = textoDasCompetencias(prontas)
+  if (competencias) numeros.push(comRotulo(competencias))
   const semEndereco = textoSemEndereco(prontas)
   if (semEndereco) numeros.push(comRotulo(semEndereco))
 
@@ -1251,15 +1308,15 @@ async function contextoDoBanco(db: Queryable, empresas: Empresa[], agora: Date):
     if (!modelos.has(chave)) modelos.set(chave, { codigo: m.codigo, descricao: m.descricao, email: m.email })
   }
 
-  return { empresas, bloqueios, modelos, jaEmitidas: await notasIguaisDoMes(db, ids, agora) }
+  return { empresas, bloqueios, modelos, jaEmitidas: await notasIguaisDoMes(db, ids, agora), agora }
 }
 
 /**
  * A chave de nota duplicada: mesma empresa, tomador, valor e código de serviço. O código entra desde 17/11/2026: a
  * clínica que atende o mesmo paciente em psicologia e em nutrição, pelo mesmo valor, emite as duas notas.
  */
-export const chaveDaNota = (tenantId: string, documento: string, centavos: bigint, codigo: string | null | undefined) =>
-  `${tenantId}:${documento}:${centavos}:${codigo ?? ''}`
+export const chaveDaNota = (tenantId: string, documento: string, centavos: bigint, codigo: string | null | undefined, competencia?: string | null) =>
+  `${tenantId}:${documento}:${centavos}:${codigo ?? ''}${competencia ? `:${competencia}` : ''}`
 
 /**
  * Nota duplicada: as chaves (`chaveDaNota`) das notas emitidas no mês de Brasília e das que
@@ -1268,9 +1325,9 @@ export const chaveDaNota = (tenantId: string, documento: string, centavos: bigin
 export async function notasIguaisDoMes(db: Queryable, tenantIds: string[], agora: Date): Promise<Set<string>> {
   const local = partesLocais(agora)
   const { inicio, fim } = limitesDoMes(local.ano, local.mes)
-  const { rows: notas } = await db.query<{ tenant_id: string; documento: string | null; valor: unknown; codigo: string | null }>(
+  const { rows: notas } = await db.query<{ tenant_id: string; documento: string | null; valor: unknown; codigo: string | null; competencia: string | null }>(
     `select i.tenant_id, coalesce(i.payload->'tomador'->>'cpf', i.payload->'tomador'->>'cnpj') as documento, i.payload->>'valor' as valor,
-            i.payload->'servico'->>'codigo_servico_nacional' as codigo
+            i.payload->'servico'->>'codigo_servico_nacional' as codigo, i.payload->>'competencia' as competencia
        from nofiscal.fiscal_invoices i
       where i.tenant_id = any($1::uuid[])
         and ((i.status = 'issued' and i.issued_at >= $2 and i.issued_at < $3)
@@ -1280,17 +1337,17 @@ export async function notasIguaisDoMes(db: Queryable, tenantIds: string[], agora
   const chaves = new Set<string>()
   for (const n of notas) {
     const centavos = valorDoPayload(n.valor)
-    if (n.documento && centavos !== null) chaves.add(chaveDaNota(n.tenant_id, n.documento, centavos, n.codigo))
+    if (n.documento && centavos !== null) chaves.add(chaveDaNota(n.tenant_id, n.documento, centavos, n.codigo, n.competencia))
   }
   return chaves
 }
 
 /** A chave de nota duplicada de um payload do motor. */
 export function chaveDoPayload(tenantId: string, payload: unknown): string | null {
-  const p = (payload ?? {}) as { tomador?: { cpf?: string; cnpj?: string }; valor?: unknown; servico?: { codigo_servico_nacional?: string } }
+  const p = (payload ?? {}) as { tomador?: { cpf?: string; cnpj?: string }; valor?: unknown; servico?: { codigo_servico_nacional?: string }; competencia?: string }
   const documento = p.tomador?.cpf ?? p.tomador?.cnpj
   const centavos = valorDoPayload(p.valor)
-  return documento && centavos !== null ? chaveDaNota(tenantId, documento, centavos, p.servico?.codigo_servico_nacional) : null
+  return documento && centavos !== null ? chaveDaNota(tenantId, documento, centavos, p.servico?.codigo_servico_nacional, p.competencia) : null
 }
 
 /**

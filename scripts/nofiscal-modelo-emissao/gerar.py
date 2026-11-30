@@ -30,19 +30,20 @@ LINHAS_FORMATADAS = 200  # linhas já prontas para digitar (o limite do agente �
 # da Receita; a de CPF, sem endereço. Preenchido, vale o da planilha.
 # Tomador não informado (27/11/2026, Robson, Bragantina): cpf_cnpj_tomador em branco e nome_tomador NAO INFORMADO
 # (consumidor não identificado). Sem e-mail, endereço nem retenção; o terceiro exemplo mostra a linha.
+# competencia (30/11/2026, Betha e Fácil Contabilidade): o mês do serviço (11/2026). Em branco, vale o mês da emissão.
 COLUNAS = [
     'cnpj_prestador', 'cpf_cnpj_tomador', 'nome_tomador', 'email_tomador',
     'tomador_cep', 'tomador_logradouro', 'tomador_numero', 'tomador_complemento', 'tomador_bairro', 'tomador_municipio_ibge',
-    'valor', 'descricao', 'iss_retido', 'inss_retido', 'codigo_servico', 'municipio_prestacao',
+    'valor', 'descricao', 'iss_retido', 'inss_retido', 'codigo_servico', 'municipio_prestacao', 'competencia',
     'obra_cep', 'obra_logradouro', 'obra_numero', 'obra_complemento', 'obra_bairro', 'obra_cno',
 ]
-LARGURAS = [24, 24, 34, 36, 14, 30, 14, 20, 22, 26, 14, 46, 14, 14, 16, 24, 14, 30, 14, 20, 22, 18]
+LARGURAS = [24, 24, 34, 36, 14, 30, 14, 20, 22, 26, 14, 46, 14, 14, 16, 24, 14, 14, 30, 14, 20, 22, 18]
 COLUNA_VALOR = COLUNAS.index('valor') + 1
 EXEMPLOS = [
     # CNPJ sem as colunas tomador_*: o endereço vem da Receita.
     ['12.345.678/0001-95', '11.222.333/0001-81', 'Padaria Exemplo Ltda', 'financeiro@padaria-exemplo.com.br',
      None, None, None, None, None, None,
-     1500, 'Honorários contábeis - novembro/2026', None, None, '17.19.01', 'Campinas/SP'],
+     1500, 'Honorários contábeis - novembro/2026', None, None, '17.19.01', 'Campinas/SP', '11/2026'],
     # CPF com endereço: sai na nota.
     ['12.345.678/0001-95', '529.982.247-25', 'Maria Exemplo da Silva', 'maria@exemplo.com.br',
      '12900-000', 'Rua das Flores', '120', 'Apto 12', 'Centro', 'Bragança Paulista/SP',
@@ -131,6 +132,7 @@ tabela = [
     ['inss_retido', 'não', 'INSS retido: o percentual (11%), o valor em reais (165,00), sim (usa o percentual cadastrado na empresa) ou não. MEI não tem retenção. Em branco, vale o cadastro da empresa.', '11%'],
     ['codigo_servico', 'não', 'Código do serviço desta nota na lista nacional (6 dígitos, com ou sem pontos). Use quando a mesma empresa presta serviços diferentes (clínica com psicologia, fisioterapia e nutrição). Em branco, vale o código já usado para esse cliente ou o padrão da empresa.', '04.16.01'],
     ['municipio_prestacao', 'não', 'Cidade onde o serviço foi prestado, quando não é a cidade da empresa: o nome com a UF (Campinas/SP) ou o código IBGE de 7 dígitos (3509502). Em branco, vale a cidade da empresa. Também aceita o nome de coluna ibge_prestacao.', 'Campinas/SP'],
+    ['competencia', 'não', 'Mês de competência da nota (o mês em que o serviço foi prestado): 11/2026, 2026-11 ou nov/2026. Use para emitir no começo do mês as notas do mês anterior. Em branco, vale o mês da emissão. Não pode ser depois do mês da emissão (a Sefin recusa) nem mais de 12 meses antes. A nota sai com a competência no último dia do mês.', '11/2026'],
     ['obra_cep, obra_logradouro, obra_numero, obra_complemento, obra_bairro', 'só em obra', 'Endereço da obra. Obrigatório nos códigos de construção civil (07.02, 07.04 a 07.08, 07.17, 07.19, 14.14.03/04): a Sefin exige o endereço ou o CNO. Nos outros códigos, fica em branco.', 'Rua das Palmeiras, 50'],
     ['obra_cno', 'só em obra', 'CNO (ou CEI) da obra, 12 dígitos. Vale no lugar do endereço da obra.', '12.345.67890/12'],
 ]
@@ -155,6 +157,7 @@ regras = [
     'Endereço do tomador: toda nota de tomador com CNPJ sai com o endereço da Receita; se você preencher as colunas tomador_*, vale o da planilha. Tomador com CPF só sai com endereço se você preencher. Se a Receita não responder na hora, a nota sai sem o endereço e o resumo avisa (com ISS retido, a linha fica de fora, porque a Sefin exige o endereço).',
     'Local da prestação: em obras, eventos e outros serviços da LC 116 (art. 3º), o ISS é devido na cidade da prestação; quem decide é a Sefin, pelo código de serviço. Serviços de eventos (item 12) com outra cidade ficam de fora, porque exigem dados do evento que o nó.fiscal ainda não envia.',
     'Nota sem tomador (Tomador/Adquirente não informado, para consumidor que não se identifica): deixe cpf_cnpj_tomador em branco e escreva NAO INFORMADO em nome_tomador. Ela não tem retenção (quem retém é o tomador), não vai por e-mail ao cliente e não vira cliente salvo. O código 17.05.01 (fornecimento de mão de obra) não aceita nota sem tomador. Notas iguais sem tomador não contam como repetidas. CPF ou CNPJ em branco sem NAO INFORMADO deixa a linha de fora, para nenhuma nota sair sem tomador por engano.',
+    'Competência: em branco, a nota sai com a competência do dia da emissão. Para as notas de novembro emitidas em dezembro (honorários, serviços do mês anterior), escreva 11/2026 na coluna competencia; vale linha a linha, e o resumo mostra quantas notas saem em cada competência.',
     'Código de serviço fora da lista nacional (https://www.notechstack.com.br/agentes/fiscal/dados/codigos-servico.json) deixa a linha de fora.',
     'Depois de mandar, você recebe o resumo. Nada é emitido antes de você responder confirmar. O resumo vale por 24 horas.',
     'No fim, o retorno de cada linha e os PDFs vão para o e-mail da conta e ficam em Minha conta → Relatórios.',
@@ -194,7 +197,7 @@ guia.sheet_view.showGridLines = False
 
 wb.properties.creator = 'nó.fiscal'
 wb.properties.title = 'Modelo de emissão por planilha'
-wb.properties.created = wb.properties.modified = datetime.datetime(2026, 11, 27, 12, 0, 0)
+wb.properties.created = wb.properties.modified = datetime.datetime(2026, 11, 30, 12, 0, 0)
 SAIDA.parent.mkdir(parents=True, exist_ok=True)
 wb.save(SAIDA)
 print(SAIDA, SAIDA.stat().st_size, 'bytes')
