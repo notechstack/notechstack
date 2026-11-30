@@ -6,10 +6,12 @@ import {
   type CupomBanco,
   type Deps,
   processarCheckout,
+  processarPrepararPlanos,
   processarValidarCupom,
   responderConfiguracao,
 } from "./core.ts";
 import { enviarParaMeta } from "./medicao.ts";
+import { enviarResend, urlResend } from "../_shared/fiscal/email.ts";
 import { processarGuias, type ContextoGuias } from "../assinatura-fiscal-guias/core.ts";
 
 // Só nomes (variaveis-ambiente.txt); os valores ficam com Lucca.
@@ -60,6 +62,22 @@ const NOMES_ENV = [
   // Só em teste: manda a compra para a aba "Testar eventos" do Events Manager.
   "META_TEST_EVENT_CODE",
 ];
+
+// Alerta à equipe quando o checkout falha do nosso lado (30/11/2026). Destino: FISCAL_ALERTA_EMAIL (o mesmo do agente
+// no app); sem ele, a caixa da nó que já recebe os leads. Sem RESEND_API_KEY, só fica o log.
+const ALERTA_PADRAO = "notechstack@gmail.com";
+async function alertarEquipe(assunto: string, texto: string): Promise<void> {
+  const apiKey = Deno.env.get("RESEND_API_KEY") || "";
+  if (!apiKey) throw new Error("sem_resend");
+  const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  await enviarResend({
+    apiUrl: urlResend((k) => Deno.env.get(k)),
+    apiKey,
+    remetente: "nó.fiscal <notas@notechstack.com.br>",
+    para: Deno.env.get("FISCAL_ALERTA_EMAIL") || ALERTA_PADRAO,
+    email: { assunto, texto, html: `<pre style="font-family:Arial,sans-serif;white-space:pre-wrap">${esc(texto)}</pre>` },
+  });
+}
 
 function lerEnv(): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {};
@@ -158,6 +176,7 @@ Deno.serve(async (request) => {
           p_subscription_id: subscriptionId,
         })) as CupomBanco,
       log,
+      alertar: alertarEquipe,
       // Meta CAPI da compra: o mesmo segredo de meta-capi e pagarme-webhook-no. Sem ele, nada sai.
       enviarMeta: metaToken ? (corpo) => enviarParaMeta((url, init) => fetch(url, init), metaToken, corpo) : undefined,
       definirTiposNota: async (tenantId, notas) => {
@@ -203,14 +222,30 @@ Deno.serve(async (request) => {
     };
     // A prévia do cupom (etapa de pagamento) usa a mesma rota, com acao.
     const acao = body && typeof body === "object" ? (body as Record<string, unknown>).acao : undefined;
+    // Preparo dos planos automáticos (30/11/2026): só com o x-cron-secret do Vault; nunca cria assinatura.
+    if (acao === "preparar_planos") {
+      const r = await processarPrepararPlanos(body, request.headers.get("x-cron-secret"), {
+        env: lerEnv(),
+        fetch: (url, init) => fetch(url, init),
+        log,
+        segredoOk: async (segredo) => Boolean(await rpc("fiscal_ciclo_segredo_ok", { p_segredo: segredo })),
+      });
+      return json(r.http, r.body);
+    }
     const resultado = acao === "validar_cupom" ? await processarValidarCupom(body, deps) : await processarCheckout(body, deps);
     return json(resultado.http, resultado.body);
   } catch (error) {
-    log("error", "assinatura_fiscal_internal", { error: error instanceof Error ? error.message : "unknown" });
+    const detalhe = error instanceof Error ? error.message : "unknown";
+    log("error", "assinatura_fiscal_internal", { error: detalhe });
+    await alertarEquipe(
+      "Checkout do nó.fiscal deu erro interno",
+      `A função assinatura-fiscal respondeu 500 (INTERNAL): ${detalhe}.
+Veja o log da função perto de ${new Date().toISOString()}.`,
+    ).catch(() => log("error", "assinatura_fiscal_alerta_falhou", { origem: "internal" }));
     return json(500, {
       ok: false,
       error_code: "INTERNAL",
-      mensagem: "Algo deu errado do nosso lado. Tente de novo em alguns minutos.",
+      mensagem: "Algo deu errado do nosso lado e a equipe da nó já foi avisada. Antes de tentar de novo, confira em alguns minutos se a assinatura já aparece na sua conta.",
     });
   }
 });

@@ -220,6 +220,25 @@ function faixaDoCodigo(codigo: string): PlanoEscritorio | null {
   return faixa ?? null;
 }
 
+/** `name` do plano no Pagar.me: "Max: 64 caracteres" (docs.pagar.me/reference/criar-plano-1). Passar disso dá HTTP 422,
+    como em 30/11/2026 (escritorio_1000 com NFS-e e NF-e, sem teste e com teste de 30 dias: 70 e 77 caracteres). */
+export const MAX_NOME_PLANO = 64;
+// Abreviações aplicadas em ordem, só até caber. Nome que já cabe não muda: é por ele que o plano existente é achado.
+const ABREVIACOES: [string, string][] = [
+  [" com NFS-e e NF-e", " NFS-e+NF-e"],
+  [" documentos", " docs"],
+  ["(teste de 30 dias)", "(teste 30d)"],
+  ["Agente Fiscal ", "nó.fiscal "],
+];
+export function nomeQueCabe(nome: string): string {
+  let n = nome;
+  for (const [de, para] of ABREVIACOES) {
+    if (n.length <= MAX_NOME_PLANO) break;
+    n = n.replace(de, para);
+  }
+  return n.length <= MAX_NOME_PLANO ? n : n.slice(0, MAX_NOME_PLANO);
+}
+
 /** `duasNotas` (só Escritório): o plano com NFS-e e NF-e, com o segundo tipo de nota no preço e no nome. */
 export function corpoDoPlano(codigo: CodigoPlanoPagarme, duasNotas = false): Record<string, unknown> {
   const base = PLANOS_PAGARME[codigo];
@@ -230,7 +249,7 @@ export function corpoDoPlano(codigo: CodigoPlanoPagarme, duasNotas = false): Rec
   const nome = p.ciclo === "anual" ? `${p.nome} anual` : p.nome;
   const dias = p.diasDeTeste ?? DIAS_DE_TESTE;
   return {
-    name: !p.comTeste ? `${nome} (sem teste)` : dias !== DIAS_DE_TESTE ? `${nome} (teste de ${dias} dias)` : nome,
+    name: nomeQueCabe(!p.comTeste ? `${nome} (sem teste)` : dias !== DIAS_DE_TESTE ? `${nome} (teste de ${dias} dias)` : nome),
     description: `Assinatura ${nome} · nó tech stack`,
     interval: p.ciclo === "anual" ? "year" : "month",
     interval_count: 1,
@@ -239,7 +258,7 @@ export function corpoDoPlano(codigo: CodigoPlanoPagarme, duasNotas = false): Rec
     installments: [1],
     currency: "BRL",
     statement_descriptor: "NOFISCAL",
-    items: [{ name: nome, quantity: 1, pricing_scheme: { scheme_type: "unit", price: p.centavos } }],
+    items: [{ name: nomeQueCabe(nome), quantity: 1, pricing_scheme: { scheme_type: "unit", price: p.centavos } }],
     ...(p.comTeste ? { trial_period_days: dias } : {}),
     metadata: { origem: "agente-fiscal", codigo: faixa ? `${codigo}_duas_notas` : codigo },
   };
@@ -282,13 +301,24 @@ export async function obterPlano(
     }
     const criado = await deps.fetch(`${apiUrl}/plans`, {
       method: "POST",
-      // O preço entra na chave: se a tabela mudar, o plano novo não é confundido com o antigo.
-      headers: { ...headers, "Idempotency-Key": `nofiscal-plano-${chave}-${obj(obj((corpo.items as unknown[])[0]).pricing_scheme).price}-v1` },
+      // O preço entra na chave: se a tabela mudar, o plano novo não é confundido com o antigo. v2 (30/11/2026): a v1 das
+      // combinações de nome longo guardou a resposta 422 no Pagar.me; com a mesma chave ela voltaria igual.
+      headers: { ...headers, "Idempotency-Key": `nofiscal-plano-${chave}-${obj(obj((corpo.items as unknown[])[0]).pricing_scheme).price}-v2` },
       body: JSON.stringify(corpo),
     });
     const json = obj(await criado.json().catch(() => null));
     const id = typeof json.id === "string" ? json.id : "";
-    if (!criado.ok || !id) throw new Error(`HTTP ${criado.status}`);
+    if (!criado.ok || !id) {
+      // O corpo de erro do Pagar.me (message e errors por campo) vai para o log. Criar plano não leva cartão nem dado de
+      // cliente; ainda assim só saem esses dois campos, cortados.
+      log("error", "assinatura_fiscal_plano_recusado", {
+        codigo: chave,
+        http: criado.status,
+        nome: corpo.name,
+        pagarme: JSON.stringify({ message: json.message, errors: json.errors }).slice(0, 1000),
+      });
+      throw new Error(`HTTP ${criado.status}`);
+    }
     log("info", "assinatura_fiscal_plano_criado", { codigo: chave, plan_id: id });
     return id;
   } catch (e) {
@@ -480,6 +510,8 @@ export type Deps = {
   usarCupom?: (tenantId: string, codigo: string, plano: PlanoAssinatura, subscriptionId: string) => Promise<CupomBanco>;
   agora?: () => Date;
   log?: (nivel: Nivel, evento: string, dados?: Record<string, unknown>) => void;
+  /** Alerta por e-mail à equipe da nó (FISCAL_ALERTA_EMAIL) quando o checkout falha do nosso lado. Nunca derruba a resposta. */
+  alertar?: (assunto: string, texto: string) => Promise<void>;
   /** Meta CAPI da compra (medicao.ts); ausente sem META_ACCESS_TOKEN. Devolve o resumo para o log. */
   enviarMeta?: (corpo: Record<string, unknown>) => Promise<string>;
   /** IP e user agent de quem assinou, só para a CAPI com consentimento. */
@@ -752,6 +784,57 @@ function cupomPublico(cupom: CupomValido, plano: PlanoAssinatura, duasNotas = fa
 }
 
 /** POST assinatura-fiscal {acao:"validar_cupom", codigo, plano}: prévia da etapa de pagamento. Não consome o cupom. */
+/** Um plano que o checkout acha ou cria no Pagar.me (sem id fixo nos secrets): código e se é o de NFS-e + NF-e. */
+export type PlanoAutomatico = { codigo: CodigoPlanoPagarme; duasNotas: boolean };
+
+/** Todos os planos do Escritório que o checkout acharia ou criaria na hora: as faixas sem id fixo (1.000 e 10.000) com
+    um tipo de nota, e todas as faixas com NFS-e + NF-e; cada um nos cinco testes/ciclos. 35 planos (10 + 10 + 15). */
+export function planosAutomaticos(): PlanoAutomatico[] {
+  const testes: TesteDoEscritorio[] = ["teste", "sem_teste", "teste30", "anual", "anual_sem_teste"];
+  const lista: PlanoAutomatico[] = [];
+  for (const faixa of Object.keys(FAIXAS_ESCRITORIO) as PlanoEscritorio[]) {
+    for (const duasNotas of [false, true]) {
+      if (!duasNotas && FAIXAS_COM_ID_FIXO.includes(faixa)) continue;
+      for (const t of testes) lista.push({ codigo: codigoPagarmeEscritorio(faixa, t), duasNotas });
+    }
+  }
+  return lista;
+}
+
+/**
+ * POST {acao:"preparar_planos"} com x-cron-secret (o mesmo segredo do Vault de assinatura-fiscal-ciclo): acha ou cria no
+ * Pagar.me os planos automáticos, para o checkout não depender de criar plano na hora do cliente (incidente de
+ * 30/11/2026). Só planos: nenhuma assinatura, cliente ou cobrança. `codigos` (opcional) restringe a lista, no formato
+ * `escritorio_1000_teste30` ou `escritorio_1000_teste30_duas_notas`.
+ */
+export async function processarPrepararPlanos(
+  body: unknown,
+  segredo: string | null,
+  deps: Pick<Deps, "env" | "fetch" | "log"> & { segredoOk: (segredo: string) => Promise<boolean> },
+): Promise<Resultado> {
+  const log = deps.log ?? (() => {});
+  const s = (segredo || "").trim();
+  if (!s || !(await deps.segredoOk(s).catch(() => false))) return erro(401, "NAO_AUTORIZADO", "Não autorizado.");
+  const config = lerConfig(deps.env);
+  if (!config.secretKey) return erro(500, "CONFIG_AUSENTE", "Sem chave do Pagar.me.");
+  const todos = planosAutomaticos();
+  const pedidos = obj(body).codigos;
+  const chave = (p: PlanoAutomatico) => `${p.codigo}${p.duasNotas ? "_duas_notas" : ""}`;
+  const lista = Array.isArray(pedidos) ? todos.filter((p) => pedidos.includes(chave(p))) : todos;
+  if (Array.isArray(pedidos) && lista.length !== pedidos.length) {
+    return erro(400, "CODIGO_DESCONHECIDO", "Algum código não é um plano automático do Escritório.");
+  }
+  const headers = { "Content-Type": "application/json", Authorization: `Basic ${btoa(`${config.secretKey}:`)}` };
+  const planos: Record<string, { plan_id: string | null; nome: string }> = {};
+  for (const p of lista) {
+    const id = await obterPlano(deps, config.apiUrl, headers, p.codigo, p.duasNotas, log);
+    planos[chave(p)] = { plan_id: id, nome: String(corpoDoPlano(p.codigo, p.duasNotas).name) };
+  }
+  const falharam = Object.keys(planos).filter((k) => !planos[k].plan_id);
+  log(falharam.length ? "error" : "info", "assinatura_fiscal_planos_preparados", { total: lista.length, falharam });
+  return { http: falharam.length ? 502 : 200, body: { ok: falharam.length === 0, ambiente: config.ambiente, planos, falharam } };
+}
+
 export async function processarValidarCupom(body: unknown, deps: Deps): Promise<Resultado> {
   const b = obj(body);
   const userId = await deps.sessao();
@@ -787,6 +870,10 @@ function validarPedidoCortesia(b: Record<string, unknown>): { ok: true; plano: P
   }
   return { ok: true, plano, notas };
 }
+
+export const MSG_FALHA_NOSSA =
+  "Não conseguimos concluir o pagamento agora, por um erro nosso. Nada foi cobrado e a equipe da nó já foi avisada: " +
+  "vamos falar com você em seguida pelo WhatsApp ou e-mail do cadastro.";
 
 const MSG_PAGARME =
   "Não conseguimos concluir a assinatura com o sistema de pagamento agora. Tente de novo em alguns minutos.";
@@ -878,14 +965,38 @@ export async function processarCheckout(body: unknown, deps: Deps): Promise<Resu
     // Id fixo dos secrets nas três faixas antigas com um só tipo de nota; nos outros casos (faixas de 1.000 e 10.000,
     // ou NFS-e + NF-e em qualquer faixa) o plano é achado ou criado no Pagar.me. Tudo antes de reivindicar o teste:
     // sem plano, nada é reivindicado nem cobrado.
-    const idDoPlano = async (codigo: CodigoPlanoPagarme) =>
-      (!duasNotas ? config.planIds[codigo] : "") ||
-      (await obterPlano(deps, config.apiUrl, headers, codigo, duasNotas, log)) || "";
+    const falharam: string[] = [];
+    const idDoPlano = async (codigo: CodigoPlanoPagarme) => {
+      const id = (!duasNotas ? config.planIds[codigo] : "") ||
+        (await obterPlano(deps, config.apiUrl, headers, codigo, duasNotas, log)) || "";
+      if (!id) falharam.push(`${codigo}${duasNotas ? "_duas_notas" : ""}`);
+      return id;
+    };
     planoComTeste = await idDoPlano(codigoPagarmeEscritorio(escritorio, anual ? "anual" : "teste"));
     planoSemTeste = await idDoPlano(codigoPagarmeEscritorio(escritorio, anual ? "anual_sem_teste" : "sem_teste"));
     const pedeTeste30 = cupom?.diasDeTeste === DIAS_DE_TESTE_DO_CUPOM;
     if (pedeTeste30) planoTeste30 = await idDoPlano(codigoPagarmeEscritorio(escritorio, "teste30"));
-    if (!planoComTeste || !planoSemTeste || (pedeTeste30 && !planoTeste30)) return indisponivel();
+    if (!planoComTeste || !planoSemTeste || (pedeTeste30 && !planoTeste30)) {
+      // Falha nossa (o plano não nasceu no Pagar.me), não do cliente: a equipe é avisada na hora e a página diz isso.
+      log("error", "assinatura_fiscal_checkout_sem_plano", { plano: escritorio, ciclo: pedido.ciclo, duas_notas: duasNotas, falharam });
+      if (deps.alertar) {
+        const texto = [
+          `Um cliente tentou assinar e o checkout parou antes de cobrar: o plano não foi criado no Pagar.me.`,
+          ``,
+          `Empresa: ${contexto.razao_social} (CNPJ ${contexto.cnpj})`,
+          `E-mail: ${contexto.email}`,
+          `Telefone: ${contexto.phone_e164 ?? "-"}`,
+          `Plano: ${escritorio} · ${pedido.ciclo} · notas ${pedido.notas.join(" + ")}${pedido.guias ? " · com Guias" : ""}`,
+          `Cupom: ${cupom?.codigo ?? "-"}`,
+          `Planos que falharam: ${falharam.join(", ")}`,
+          ``,
+          `Nada foi cobrado. O detalhe do Pagar.me está no log da função assinatura-fiscal (assinatura_fiscal_plano_recusado).`,
+        ].join("\n");
+        await deps.alertar(`Checkout do nó.fiscal falhou: ${contexto.razao_social}`, texto)
+          .catch(() => log("error", "assinatura_fiscal_alerta_falhou", { plano: escritorio }));
+      }
+      return erro(409, "PLANO_INDISPONIVEL", MSG_FALHA_NOSSA);
+    }
   } else {
     const plano = pedido.plano as CodigoPlano;
     planoComTeste = config.planIds[codigoPagarme(plano, pedido.ciclo, true)];

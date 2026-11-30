@@ -129,7 +129,7 @@ test("planos com as duas notas: R$ 197 a mais no mês, desconto da faixa no ano,
   assert.equal(duas.trial_period_days, 30);
   assert.equal(duas.metadata.codigo, "escritorio_5_teste30_duas_notas");
   const anual = corpoDoPlano("escritorio_10000_anual_sem_teste", true);
-  assert.equal(anual.name, "Agente Fiscal Escritório 10.000 documentos com NFS-e e NF-e anual (sem teste)");
+  assert.equal(anual.name, "nó.fiscal Escritório 10.000 docs NFS-e+NF-e anual (sem teste)");
   assert.equal(anual.interval, "year");
   assert.equal(anual.items[0].pricing_scheme.price, Math.round((249700 + 19700) * 12 * 0.55));
 });
@@ -142,7 +142,7 @@ test("faixa de 1.000 sem id nos secrets: o checkout cria os planos no Pagar.me e
   assert.deepEqual(criados.map((p) => p.body.name), ["Agente Fiscal Escritório 1.000 documentos", "Agente Fiscal Escritório 1.000 documentos (sem teste)"]);
   assert.equal(criados[0].body.items[0].pricing_scheme.price, 49700);
   assert.equal(criados[0].body.trial_period_days, 7);
-  assert.equal(criados[0].headers["Idempotency-Key"], "nofiscal-plano-escritorio_1000-49700-v1");
+  assert.equal(criados[0].headers["Idempotency-Key"], "nofiscal-plano-escritorio_1000-49700-v2");
   const sub = chamadas(c, "POST", "/subscriptions")[0].body;
   assert.equal(sub.plan_id, "plan_auto_1");
   assert.equal(sub.metadata.plano, "escritorio_1000");
@@ -213,7 +213,7 @@ test("NFS-e + NF-e na faixa antiga: plano próprio, R$ 494, as duas notas gravad
     "Agente Fiscal Escritório 5 com NFS-e e NF-e",
     "Agente Fiscal Escritório 5 com NFS-e e NF-e (sem teste)",
   ]);
-  assert.equal(criados[1].headers["Idempotency-Key"], "nofiscal-plano-escritorio_5_sem_teste_duas_notas-49400-v1");
+  assert.equal(criados[1].headers["Idempotency-Key"], "nofiscal-plano-escritorio_5_sem_teste_duas_notas-49400-v2");
   const sub = chamadas(c, "POST", "/subscriptions")[0].body;
   assert.equal(sub.plan_id, "plan_auto_2", "teste já usado: o plano sem teste");
   assert.equal(sub.metadata.notas, "nfse,nfe");
