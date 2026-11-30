@@ -1193,7 +1193,7 @@
   var EMISSAO = '/v1/fiscal/emissao';
   var em = { carregado: false, empresas: [], modelos: {}, pedidoModelos: 0, seletor: null, pedido: null, chave: null, lote: null };
   var moldeSeletorAvulsa = $('fa-av-seletor').cloneNode(true);
-  var CAMPO_AVULSA = { tenant_id: 'fa-av-empresa', documento: 'fa-av-documento', nome: 'fa-av-nome', email: 'fa-av-email', valor: 'fa-av-valor', codigo: 'fa-av-codigo', descricao: 'fa-av-descricao', informacoes_complementares: 'fa-av-info', municipio_prestacao: 'fa-av-local', obra: 'fa-av-obra', endereco: 'fa-av-end', locacao: 'fa-av-loc', aliquota_iss: 'fa-av-aliquota-iss', inss: 'fa-av-inss', retencao: 'fa-av-retem-iss' };
+  var CAMPO_AVULSA = { tenant_id: 'fa-av-empresa', documento: 'fa-av-documento', nome: 'fa-av-nome', email: 'fa-av-email', valor: 'fa-av-valor', codigo: 'fa-av-codigo', descricao: 'fa-av-descricao', informacoes_complementares: 'fa-av-info', municipio_prestacao: 'fa-av-local', obra: 'fa-av-obra', endereco: 'fa-av-end', locacao: 'fa-av-loc', aliquota_iss: 'fa-av-aliquota-iss', inss: 'fa-av-inss', retencao: 'fa-av-retem-iss', exterior: 'fa-av-ext', exportacao: 'fa-av-exp', nbs: 'fa-av-exp-nbs' };
   var retAv = formRetencao('fa-av', { inssLivre: true, aoMudar: function () { if (!$('fa-av-resumo').hidden) fecharResumoAvulsa(); } });
   var BOTAO_RELATORIOS = ' <button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-ir-aba="relatorios">Ver em Relatórios</button>';
 
@@ -1301,8 +1301,26 @@
   /* Tomador não informado (consumidor não identificado): some com os dados do cliente, o endereço e a retenção. */
   var CAMPOS_DO_CLIENTE = ['fa-av-documento', 'fa-av-nome', 'fa-av-email'];
   function semTomadorAvulsa() { return $('fa-av-sem-tomador').checked; }
+  /* Cliente no exterior (exportação de serviço): troca o CPF/CNPJ e o endereço no Brasil pelos campos do exterior. */
+  var CAMPOS_DO_EXTERIOR = ['codigo_postal', 'cidade', 'estado', 'logradouro', 'numero', 'complemento', 'bairro'];
+  var CAMPOS_DA_EXPORTACAO = ['modo_prestacao', 'moeda', 'valor_moeda', 'vinculo', 'pais_prestacao', 'numero_fatura', 'contrato_cambio'];
+  function exteriorAvulsa() { return $('fa-av-exterior').checked; }
+  function atualizarExterior() {
+    var ext = exteriorAvulsa();
+    if (ext && semTomadorAvulsa()) { $('fa-av-sem-tomador').checked = false; atualizarSemTomador(); }
+    $('fa-av-ext').hidden = !ext;
+    $('fa-av-exterior').setAttribute('aria-expanded', ext ? 'true' : 'false');
+    $('fa-av-documento').closest('.nf-campo').style.display = ext ? 'none' : '';
+    if (ext) $('fa-av-documento').value = '';
+    if (!semTomadorAvulsa()) {
+      $('fa-av-end').style.display = ext ? 'none' : '';
+      $('fa-av-retencao').style.display = ext ? 'none' : '';
+    }
+    if (ext) CAMPOS_DO_ENDERECO.forEach(function (k) { $('fa-av-end-' + k).value = ''; });
+  }
   function atualizarSemTomador() {
     var sem = semTomadorAvulsa();
+    if (sem && exteriorAvulsa()) { $('fa-av-exterior').checked = false; atualizarExterior(); }
     CAMPOS_DO_CLIENTE.forEach(function (id) { $(id).closest('.nf-campo').style.display = sem ? 'none' : ''; if (sem) $(id).value = ''; });
     // display, não hidden: o hidden da retenção é do regime (MEI), e preencher() o refaz ao trocar de empresa.
     $('fa-av-end').style.display = sem ? 'none' : '';
@@ -1364,6 +1382,21 @@
     if (!$('fa-av-loc-imovel').hidden) Object.keys(CAMPOS_DO_IMOVEL).forEach(function (k) { corpo['locacao_' + k] = $('fa-av-loc-' + CAMPOS_DO_IMOVEL[k]).value; });
     if (!$('fa-av-loc-bem').hidden) Object.keys(CAMPOS_DO_BEM).forEach(function (k) { corpo[k] = $('fa-av-loc-' + CAMPOS_DO_BEM[k]).value; });
     CAMPOS_DO_ENDERECO.forEach(function (k) { corpo['tomador_' + k] = $('fa-av-end-' + k).value; });
+    // Cliente no exterior: NIF (ou motivo), endereço no exterior e os dados de comércio exterior; sem CPF/CNPJ, endereço
+    // no Brasil nem retenção.
+    if (exteriorAvulsa()) {
+      corpo.tomador_exterior = true;
+      delete corpo.documento;
+      CAMPOS_DO_ENDERECO.forEach(function (k) { delete corpo['tomador_' + k]; });
+      corpo.ext_nif = $('fa-av-ext-nif').value;
+      corpo.ext_motivo_sem_nif = $('fa-av-ext-motivo').value;
+      corpo.ext_pais = String($('fa-av-ext-pais').value || '').trim().toUpperCase();
+      CAMPOS_DO_EXTERIOR.forEach(function (k) { corpo['ext_' + k] = $('fa-av-ext-' + k).value; });
+      CAMPOS_DA_EXPORTACAO.forEach(function (k) { corpo['exp_' + k] = $('fa-av-exp-' + k).value; });
+      corpo.exp_enviar_mdic = $('fa-av-exp-enviar_mdic').checked;
+      corpo.nbs = $('fa-av-exp-nbs').value;
+      return corpo;
+    }
     // Sem tomador: só a marca; nada de documento, nome, e-mail, endereço nem retenção.
     if (semTomadorAvulsa()) {
       corpo.tomador_nao_informado = true;
@@ -1394,13 +1427,18 @@
     var corpo = lerAvulsa(), falhou = null;
     function erro(campo, msg) { nf.erroCampo(CAMPO_AVULSA[campo], msg); if (!falhou) falhou = campo; }
     if (!corpo.tenant_id) erro('tenant_id', 'Escolha a empresa que emite a nota.');
-    if (!corpo.tomador_nao_informado) {
+    if (corpo.tomador_exterior) {
+      if (!nf.texto(corpo.nome)) erro('nome', 'Informe o nome do cliente.');
+      if (!nf.texto(corpo.ext_nif) && !corpo.ext_motivo_sem_nif) erro('exterior', 'Informe o NIF do cliente ou escolha o motivo de não ter NIF.');
+      else if (!/^[A-Z]{2}$/.test(corpo.ext_pais) || corpo.ext_pais === 'BR') erro('exterior', 'Informe o país do cliente pelo código de 2 letras (por exemplo US), diferente de BR.');
+      if (nf.texto(corpo.email) && !nf.emailValido(nf.texto(corpo.email))) erro('email', 'E-mail inválido. Confira ou deixe em branco.');
+    } else if (!corpo.tomador_nao_informado) {
       if (!nf.documentoValido(corpo.documento)) erro('documento', 'CPF ou CNPJ inválido. Confira os números. Para consumidor que não se identifica, marque "Tomador não informado".');
       if (!nf.texto(corpo.nome)) erro('nome', 'Informe o nome do cliente.');
       if (nf.texto(corpo.email) && !nf.emailValido(nf.texto(corpo.email))) erro('email', 'E-mail inválido. Confira ou deixe em branco.');
     }
     if (!nf.texto(corpo.valor)) erro('valor', 'Informe o valor.');
-    var erroRet = corpo.tomador_nao_informado ? null : retAv.validar();
+    var erroRet = corpo.tomador_nao_informado || corpo.tomador_exterior ? null : retAv.validar();
     if (falhou || erroRet) { var f = $(falhou ? CAMPO_AVULSA[falhou] : erroRet); if (f) f.focus(); return; }
     corpo.acao = 'avulsa_conferir';
     var botao = $('fa-av-conferir');
@@ -1409,6 +1447,7 @@
       nf.ocupado(botao, false);
       if (r.ok) { em.pedido = corpo; em.chave = novaChave(); desenharResumoAvulsa(r.dados); return; }
       if (r.status === 401) return;
+      if (r.dados && (r.dados.campo === 'exterior' || r.dados.campo === 'exportacao')) { erro(r.dados.campo, r.mensagem || 'Confira os dados do exterior.'); $(r.dados.campo === 'exterior' ? 'fa-av-ext-nif' : 'fa-av-exp-modo_prestacao').focus(); return; }
       if (r.dados && r.dados.campo === 'endereco') { erro('endereco', r.mensagem || 'Confira o endereço do cliente.'); $('fa-av-end-cep').focus(); return; }
       if (r.dados && r.dados.campo === 'obra') { atualizarObraAvulsa(true); erro('obra', r.mensagem || 'Confira os dados da obra.'); $('fa-av-obra-cep').focus(); return; }
       if (r.dados && r.dados.campo === 'locacao') { atualizarLocacaoAvulsa(); erro('locacao', r.mensagem || 'Confira os dados da locação.'); var l = $(codigoDaAvulsa() === '990401' ? 'fa-av-loc-ncm' : 'fa-av-loc-cep'); if (l) l.focus(); return; }
@@ -1418,8 +1457,15 @@
   }
   function desenharResumoAvulsa(d) {
     var s = d.resumo || {}, t = s.tomador || {}, sv = s.servico || {}, emp = s.empresa || {};
+    var ee = s.endereco_exterior;
     var cliente = s.tomador_nao_informado
       ? [['Tomador', 'Não informado (consumidor não identificado)']]
+      : t.tipo === 'exterior'
+      ? [
+        ['Cliente', t.nome],
+        ['Endereço no exterior', ee ? ee.logradouro + ', ' + ee.numero + (ee.complemento ? ', ' + ee.complemento : '') + ' · ' + ee.bairro + ' · ' + ee.cidade + ', ' + ee.estado + ' · ' + ee.codigo_postal : ''],
+        ['E-mail', t.email || 'Sem e-mail']
+      ].concat((s.exportacao || []).map(function (l) { var i = l.indexOf(': '); return i > 0 ? [l.slice(0, i), l.slice(i + 2)] : ['Exportação', l]; }))
       : [
         ['Cliente', t.nome],
         [t.tipo === 'cnpj' ? 'CNPJ' : 'CPF', nf.formatarDocumento(t.documento || '')],
@@ -1481,6 +1527,11 @@
         retAv.preencher(empAtual && empAtual.retencao, !empAtual || empAtual.regime === 'mei');
         ec.relCarregado = false; // Relatórios busca de novo na próxima visita
         // Sem tomador, a caixa fica marcada para a próxima (a clínica emite várias seguidas).
+        if (pedido.tomador_exterior) {
+          CAMPOS_DO_EXTERIOR.forEach(function (k) { $('fa-av-ext-' + k).value = ''; });
+          ['fa-av-ext-nif', 'fa-av-ext-pais', 'fa-av-exp-valor_moeda', 'fa-av-exp-pais_prestacao', 'fa-av-exp-numero_fatura', 'fa-av-exp-contrato_cambio', 'fa-av-exp-nbs'].forEach(function (id) { $(id).value = ''; });
+          $('fa-av-ext-motivo').value = '';
+        }
         nf.aviso($('fa-aviso-emitir'), nf.esc(pedido.tomador_nao_informado
           ? 'Nota sem tomador na fila da Sefin. Em instantes ela é autorizada.'
           : 'Nota de ' + nf.texto(pedido.nome) + ' na fila da Sefin. Em instantes ela é autorizada, e o cliente com e-mail recebe a nota.') + BOTAO_RELATORIOS, 'ok');
@@ -1590,6 +1641,7 @@
   $('fa-av-modelo').addEventListener('change', escolherModelo);
   $('fa-form-avulsa').addEventListener('submit', conferirAvulsa);
   $('fa-av-sem-tomador').addEventListener('change', function () { fecharResumoAvulsa(); atualizarSemTomador(); });
+  $('fa-av-exterior').addEventListener('change', function () { fecharResumoAvulsa(); atualizarExterior(); });
   $('fa-av-info').addEventListener('input', contarInfoAvulsa);
   $('fa-av-local').addEventListener('focus', carregarMunicipios);
   $('fa-av-end-municipio').addEventListener('focus', carregarMunicipios);

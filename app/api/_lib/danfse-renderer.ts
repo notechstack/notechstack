@@ -6,8 +6,9 @@
 // Fontes: Helvetica (métrica da Arial), porque a Arial não pode ser embutida.
 import { cmyk, degrees, PDFDocument, PDFFont, PDFName, PDFPage, PDFString, StandardFonts } from 'pdf-lib'
 import QRCode from 'qrcode'
+import { MODOS_PRESTACAO, MOV_TEMP_BENS, modoDoXml, rotuloMoeda, rotuloPais, VINCULOS } from './exportacao-servico.js'
 import { municipio as municipioIbge } from './local-prestacao.js'
-import { parseNfseXml, type NfseData, type Pessoa } from './nfse-xml.js'
+import { parseNfseXml, type ComExtDps, type NfseData, type Pessoa } from './nfse-xml.js'
 
 export const CM = 72 / 2.54
 export const A4 = { width: 595.28, height: 841.89 } as const
@@ -51,7 +52,17 @@ const fmtCpf = (v: string | null) => digits(v, (d) => `${d.slice(0, 3)}.${d.slic
 // A Sefin devolve o CEP do emitente sem o zero à esquerda ("9220140" para 09220-140, NFS-e 56 da Bragantina, 24/11/2026):
 // CEP de 7 dígitos ganha o zero de volta.
 const fmtCep = (v: string | null) => digits(v && /^\d{7}$/.test(v) ? `0${v}` : v, (d) => `${d.slice(0, 5)}-${d.slice(5)}`, 8)
-const fmtDoc = (p: Pessoa | null) => (p?.CNPJ ? fmtCnpj(p.CNPJ) : p?.CPF ? fmtCpf(p.CPF) : '-')
+const NAO_NIF: Record<string, string> = { '0': 'NIF não informado na nota de origem', '1': 'Dispensado do NIF', '2': 'Não exigência do NIF' }
+const fmtDoc = (p: Pessoa | null) =>
+  p?.CNPJ
+    ? fmtCnpj(p.CNPJ)
+    : p?.CPF
+      ? fmtCpf(p.CPF)
+      : p?.NIF
+        ? `NIF ${p.NIF}`
+        : p?.cNaoNIF
+          ? (NAO_NIF[p.cNaoNIF] ?? p.cNaoNIF)
+          : '-'
 
 function fmtDate(value: string | null): string {
   const m = value ? /^(\d{4})-(\d{2})-(\d{2})/.exec(value) : null
@@ -116,6 +127,16 @@ function fmtEndereco(p: Pessoa | null): { endereco: string; municipio: string; i
   const e = p?.endereco
   if (!e) return { endereco: '-', municipio: '-', ibgeCep: '-' }
   const linha = [e.xLgr, e.nro, e.xCpl, e.xBairro].filter(Boolean).join(', ')
+  // Tomador do exterior (endExt): cidade, estado/província, país e código postal no lugar do município/IBGE/CEP.
+  const x = e.exterior
+  if (x) {
+    const cidade = [x.xCidade, x.xEstProvReg].filter(Boolean).join(', ')
+    return {
+      endereco: dash(linha),
+      municipio: dash(cidade),
+      ibgeCep: `${dash(cidade)} / ${x.cPais ? rotuloPais(x.cPais) : '-'} / ${dash(x.cEndPost)}`,
+    }
+  }
   return {
     endereco: dash(linha),
     municipio: e.UF ? `${dash(e.cMun)} / ${e.UF}` : dash(e.cMun),
@@ -242,7 +263,7 @@ function noticeLine(p: Painter, top: number, text: string) {
   return top + 11
 }
 
-function pessoaRows(p: Painter, top: number, pessoa: Pessoa | null, extra: Field[] = []) {
+function pessoaRows(p: Painter, top: number, pessoa: Pessoa | null, extra: Field[] = [], rotuloLocal = 'Município / Código IBGE / CEP') {
   const end = fmtEndereco(pessoa)
   let y = row(p, top, [
     { label: 'CNPJ / CPF / NIF', value: fmtDoc(pessoa) },
@@ -255,7 +276,7 @@ function pessoaRows(p: Painter, top: number, pessoa: Pessoa | null, extra: Field
   ])
   y = row(p, y, [
     { label: 'Endereço', value: end.endereco, span: 2 },
-    { label: 'Município / Código IBGE / CEP', value: end.ibgeCep },
+    { label: rotuloLocal, value: end.ibgeCep },
   ])
   if (extra.length) y = row(p, y, extra)
   return y
@@ -302,6 +323,27 @@ function drawQr(p: Painter, doc: PDFDocument, chave: string) {
   // Texto de 3 linhas, 6 pt, abaixo do QR Code (NT 008 §2.4.3).
   const lines = p.wrap(QR_TEXT, p.fonts.regular, 6, RIGHT - QR_COLUMN_X - 4)
   lines.forEach((line, i) => p.text(line, QR_COLUMN_X + 2, top + QR_BOX.size + 7 + i * 7, 6, { width: RIGHT - QR_COLUMN_X - 4, center: true }))
+}
+
+/** Bloco "Comércio exterior": modo, vínculo, moeda e valor, mecanismos, declaração vinculada e MDIC. */
+function blocoComExt(p: Painter, top: number, c: ComExtDps): number {
+  let y = blockTitle(p, top, 'Comércio exterior (exportação de serviço)')
+  const modo = modoDoXml(c.mdPrestacao, c.r2)
+  const valorMoeda = c.vServMoeda ?? c.vFatura
+  y = row(p, y, [
+    { label: 'Modo de prestação', value: modo ? (MODOS_PRESTACAO[modo] ?? modo) : '-', span: 1.4 },
+    { label: 'Vínculo entre as partes', value: c.vincPrest ? (VINCULOS[c.vincPrest] ?? c.vincPrest) : '-' },
+    { label: 'Moeda', value: c.tpMoeda ? rotuloMoeda(c.tpMoeda) : '-', span: 1.4 },
+    { label: c.vServMoeda ? 'Valor do serviço na moeda' : 'Valor da fatura na moeda', value: valorMoeda ? Number(valorMoeda).toFixed(2).replace('.', ',') : '-' },
+  ])
+  const decl = c.declImportacao ?? c.declExportacao
+  y = row(p, y, [
+    { label: 'Mecanismo de fomento (prestador / tomador)', value: `${dash(c.mecAFComexP)} / ${dash(c.mecAFComexT)}`, span: 1.4 },
+    { label: 'Movimentação temporária de bens', value: c.movTempBens ? `${MOV_TEMP_BENS[c.movTempBens] ?? c.movTempBens}${decl ? ` (${decl})` : ''}` : '-', span: 1.4 },
+    { label: 'Fatura / contrato de câmbio', value: c.nFatura || c.nContCambio ? `${dash(c.nFatura)} / ${dash(c.nContCambio)}` : '-' },
+    { label: 'Enviar ao MDIC', value: c.mdic === '1' ? 'Sim' : c.mdic === '0' ? 'Não' : '-' },
+  ])
+  return y
 }
 
 /** IBS + CBS calculados pela Sefin, quando vieram na NFS-e. */
@@ -391,7 +433,9 @@ export async function renderDanfse(xmlNfse: string, options: DanfseOptions = {})
   ])
 
   y = blockTitle(p, y, 'Tomador / Adquirente')
-  y = d.tomador ? pessoaRows(p, y, d.tomador) : noticeLine(p, y, 'TOMADOR/ADQUIRENTE DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e')
+  y = d.tomador
+    ? pessoaRows(p, y, d.tomador, [], d.tomador.endereco?.exterior ? 'Cidade / País / Código postal' : undefined)
+    : noticeLine(p, y, 'TOMADOR/ADQUIRENTE DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e')
 
   y = blockTitle(p, y, 'Destinatário da operação')
   y = noticeLine(p, y, 'O DESTINATÁRIO É O PRÓPRIO TOMADOR/ADQUIRENTE DA OPERAÇÃO')
@@ -407,7 +451,7 @@ export async function renderDanfse(xmlNfse: string, options: DanfseOptions = {})
   ])
   y = row(p, y, [
     { label: 'Local da prestação', value: dash(nfse.xLocPrestacao) },
-    { label: 'País da prestação', value: '-' },
+    { label: 'País da prestação', value: d.cPaisPrestacao ? rotuloPais(d.cPaisPrestacao) : '-' },
     { label: 'Código NBS', value: d.cNBS ? `${d.cNBS}${nfse.xNBS ? ` - ${nfse.xNBS}` : ''}` : '-' },
   ])
   p.text('Descrição do serviço', LEFT + 2, y + 7.5, 6, { bold: true })
@@ -450,11 +494,17 @@ export async function renderDanfse(xmlNfse: string, options: DanfseOptions = {})
     if (ib.bensMoveis.length > 5) y = noticeLine(p, y, `E MAIS ${ib.bensMoveis.length - 5} BEM(NS) NO XML DA NFS-e`)
   }
 
+  // Comércio exterior (exportação de serviço): o grupo comExt da DPS. A NT 008 v1.02 não tem o bloco; os dados vêm do XML.
+  if (d.comExt) y = blocoComExt(p, y, d.comExt)
+
   // Tributação municipal (ISSQN).
   y = blockTitle(p, y, 'Tributação municipal (ISSQN)')
   y = row(p, y, [
     { label: 'Tributação do ISSQN', value: label(TRIB_ISSQN, d.tribISSQN) },
-    { label: 'Município de incidência do ISSQN', value: dash(nfse.xLocIncid) },
+    // Exportação prestada no Brasil: o país onde o resultado do serviço se verifica (cPaisResult).
+    d.cPaisResult
+      ? { label: 'País do resultado do serviço', value: rotuloPais(d.cPaisResult) }
+      : { label: 'Município de incidência do ISSQN', value: dash(nfse.xLocIncid) },
     { label: 'Regime especial de tributação', value: d.prestador.regEspTrib === '0' ? 'Nenhum' : dash(d.prestador.regEspTrib) },
   ])
   y = row(p, y, [

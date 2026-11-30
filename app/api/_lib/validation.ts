@@ -7,9 +7,20 @@
 // .checks/agente-fiscal-whatsapp.md, lote B2 - tomador pessoa jurídica).
 // Tomador não informado (consumidor não identificado, 27/11/2026; tomador-nao-informado.ts): `"tomador_nao_informado": true`
 // e nenhum `tomador`. Sem os dois, o pedido é recusado (ninguém emite sem tomador por esquecimento).
+// Exportação de serviço (exportacao-servico.ts, 30/11/2026): tomador do exterior com `nif` ou `motivo_sem_nif` e
+// `endereco_exterior`, e `servico.exportacao` (modo de prestação, moeda, valor na moeda...).
 
 import { normalizarEmail } from './agente/normalizacao.js'
 import { lerEnderecoEscrito } from './endereco-tomador.js'
+import {
+  CAMPOS_ENDERECO_EXTERIOR,
+  CAMPOS_EXPORTACAO,
+  ehTomadorExterior,
+  lerExportacao,
+  lerTomadorExterior,
+  type Exportacao,
+  type TomadorExterior,
+} from './exportacao-servico.js'
 import { DpsInvalidError, parseNbs } from './dps-builder.js'
 import { lerInfoComplementar, MAX_INFO_COMPLEMENTAR } from './info-complementar.js'
 import { lerMunicipioPrestacao } from './local-prestacao.js'
@@ -35,6 +46,8 @@ export type InvoicePayload = {
     obra?: Record<string, string>
     /** `IBSCBS/imovel` ou `bensMoveis` (locacao.ts): `{ imovel }` ou `{ bens }`, nos códigos 99.03.01 e 99.04.01. */
     locacao?: Record<string, unknown>
+    /** `serv/comExt` e `tribISSQN 3` (exportacao-servico.ts). */
+    exportacao?: Record<string, unknown>
   }
   valor: string
   /** Resolvida por retencao.ts (agente, painel e API) a partir do padrão da empresa e do pedido. */
@@ -51,7 +64,8 @@ export type PedidoDaApi = {
   cnpj_prestador: string | null
   /** `endereco`: o informado (prevalece sobre o da Receita; com CPF, o único). Ausente = a Receita (CNPJ) ou nenhum. */
   /** `null` = tomador não informado (`tomador_nao_informado: true` no corpo). */
-  tomador: { documento: string; nome: string; email: string | null; endereco?: EnderecoNacional | null } | null
+  /** `exterior`: tomador do exterior (NIF ou motivo sem NIF, endereço no exterior); `documento` fica vazio. */
+  tomador: { documento: string; nome: string; email: string | null; endereco?: EnderecoNacional | null; exterior?: TomadorExterior } | null
   servico: {
     codigo: string | null
     descricao: string | null
@@ -62,6 +76,8 @@ export type PedidoDaApi = {
     obra?: Obra
     /** Como veio (locacao.ts): quem confere contra o código final, que pode vir da empresa, é a rota. */
     locacao?: unknown
+    /** Exportação de serviço, já lida (exportacao-servico.ts). */
+    exportacao?: Exportacao
   }
   valor: string
   /** Ausente = o padrão de retenção da empresa. */
@@ -139,6 +155,16 @@ function lerTomador(bruto: unknown): TomadorLido {
   if (!isObject(bruto)) return { ok: true, tomador: null }
   const t = bruto
   const falha = (erro: string): TomadorLido => ({ ok: false, erro })
+  if (ehTomadorExterior(t)) {
+    const lido = lerTomadorExterior(t)
+    if (!lido.ok) return falha(`tomador: ${lido.erro}`)
+    let emailExt: string | null = null
+    if (t.email !== undefined && t.email !== null && t.email !== '') {
+      emailExt = typeof t.email === 'string' ? normalizarEmail(t.email) : null
+      if (!emailExt) return falha('tomador.email inválido')
+    }
+    return { ok: true, tomador: { documento: '', nome: lido.valor.nome, email: emailExt, exterior: lido.valor } }
+  }
   const temCpf = t.cpf !== undefined
   const temCnpj = t.cnpj !== undefined
   if (temCpf === temCnpj) return falha('tomador deve ter cpf ou cnpj, exatamente um dos dois')
@@ -170,11 +196,15 @@ export function parseNewInvoice(body: unknown): ValidationResult {
 
   const extra =
     unknownField(body, ['external_id', 'cnpj_prestador', 'tomador', 'tomador_nao_informado', 'servico', 'valor', 'retencao', 'informacoes_complementares'], '') ??
-    (isObject(body.tomador) ? unknownField(body.tomador, ['cpf', 'cnpj', 'nome', 'email', 'endereco'], 'tomador.') : null) ??
+    (isObject(body.tomador) ? unknownField(body.tomador, ['cpf', 'cnpj', 'nif', 'motivo_sem_nif', 'nome', 'email', 'endereco', 'endereco_exterior'], 'tomador.') : null) ??
+    (isObject(body.tomador) && isObject(body.tomador.endereco_exterior)
+      ? unknownField(body.tomador.endereco_exterior, [...CAMPOS_ENDERECO_EXTERIOR], 'tomador.endereco_exterior.')
+      : null) ??
     (isObject(body.tomador) && isObject(body.tomador.endereco)
       ? unknownField(body.tomador.endereco, ['cep', 'logradouro', 'numero', 'complemento', 'bairro', 'municipio_ibge'], 'tomador.endereco.')
       : null) ??
-    (isObject(body.servico) ? unknownField(body.servico, ['codigo_servico_nacional', 'descricao', 'nbs', 'c_ind_op', 'c_class_trib', 'municipio_prestacao_ibge', 'obra', 'locacao'], 'servico.') : null) ??
+    (isObject(body.servico) ? unknownField(body.servico, ['codigo_servico_nacional', 'descricao', 'nbs', 'c_ind_op', 'c_class_trib', 'municipio_prestacao_ibge', 'obra', 'locacao', 'exportacao'], 'servico.') : null) ??
+    (isObject(body.servico) && isObject(body.servico.exportacao) ? unknownField(body.servico.exportacao, [...CAMPOS_EXPORTACAO], 'servico.exportacao.') : null) ??
     (isObject(body.servico) && isObject(body.servico.obra) ? unknownField(body.servico.obra, ['cno', 'cep', 'logradouro', 'numero', 'complemento', 'bairro'], 'servico.obra.') : null) ??
     camposDaLocacao(body.servico) ??
     (isObject(body.retencao) ? unknownField(body.retencao, ['retem_iss', 'aliquota_iss', 'retem_inss', 'inss', 'irrf', 'csrf'], 'retencao.') : null)
@@ -222,7 +252,7 @@ export function parseNewInvoice(body: unknown): ValidationResult {
     if (error instanceof DpsInvalidError) return fail(`servico.nbs: ${error.message}`)
     throw error
   }
-  const rtc: { nbs?: string; c_ind_op?: string; c_class_trib?: string; municipio_prestacao_ibge?: string; obra?: Obra; locacao?: unknown } = nbs
+  const rtc: { nbs?: string; c_ind_op?: string; c_class_trib?: string; municipio_prestacao_ibge?: string; obra?: Obra; locacao?: unknown; exportacao?: Exportacao } = nbs
     ? { nbs }
     : {}
   for (const campo of ['c_ind_op', 'c_class_trib'] as const) {
@@ -241,6 +271,16 @@ export function parseNewInvoice(body: unknown): ValidationResult {
   if (servico.locacao !== undefined && servico.locacao !== null) {
     if (!isObject(servico.locacao)) return fail('servico.locacao deve ser um objeto: { imovel } ou { bens }')
     rtc.locacao = servico.locacao
+  }
+  const exportacao = lerExportacao(servico.exportacao)
+  if (!exportacao.ok) return fail(`servico.exportacao: ${exportacao.erro}`)
+  if (exportacao.valor) rtc.exportacao = exportacao.valor
+  // Exportação e tomador do exterior andam juntos (E0330; exportação com tomador no Brasil fica fora desta versão).
+  if (exportacao.valor && !tomador.tomador?.exterior) {
+    return fail('servico.exportacao exige o tomador do exterior: tomador.nif (ou tomador.motivo_sem_nif) e tomador.endereco_exterior')
+  }
+  if (tomador.tomador?.exterior && !exportacao.valor) {
+    return fail('tomador do exterior só na nota de exportação de serviço: informe servico.exportacao (modo_prestacao, moeda...)')
   }
 
   const bruta = body.informacoes_complementares

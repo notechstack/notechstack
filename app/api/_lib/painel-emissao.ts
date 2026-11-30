@@ -15,7 +15,18 @@
 import type { Db, Queryable } from './db.js'
 import { errorResponse, json } from './http.js'
 import { createOrGetInvoice } from './invoices.js'
-import { issNoLocalDaPrestacao, motivoDoLocal, problemaDoLocal, resolverMunicipio, rotuloMunicipio } from './local-prestacao.js'
+import { CODIGOS_COM_EVENTO, issNoLocalDaPrestacao, motivoDoLocal, problemaDoLocal, resolverMunicipio, rotuloMunicipio } from './local-prestacao.js'
+import {
+  lerExportacao,
+  lerTomadorExterior,
+  linhasDaExportacao,
+  motivoDaExportacao,
+  problemaDaExportacao,
+  type Exportacao,
+  type TomadorExterior,
+} from './exportacao-servico.js'
+import { DpsInvalidError, parseNbs } from './dps-builder.js'
+import { nbsExiste, resolverRtc } from './rtc/resolver.js'
 import { exigeObra, lerObra, rotuloDaObra, type Obra } from './obra.js'
 import {
   avisosDaLocacao,
@@ -165,6 +176,14 @@ export type PedidoDoPainel = {
   retencao?: RetencaoDoPedido
   /** "Endereço do cliente (opcional)": prevalece sobre o da Receita; com CPF, só ele. `null` = não informado. */
   endereco?: EnderecoNacional | null
+  /**
+   * Caixa "Cliente no exterior (exportação de serviço)" (exportacao-servico.ts, 30/11/2026): o tomador com NIF ou motivo
+   * sem NIF e o endereço no exterior, e os dados de comércio exterior. `documento` fica vazio; sem retenção.
+   */
+  exterior?: TomadorExterior | null
+  exportacao?: Exportacao | null
+  /** NBS da nota (só na exportação, onde é obrigatória, E0318). `null` = a da empresa ou a da tabela. */
+  nbs?: string | null
 }
 
 export type CampoDoPainel =
@@ -183,6 +202,9 @@ export type CampoDoPainel =
   | 'aliquota_iss'
   | 'inss'
   | 'retencao'
+  | 'exterior'
+  | 'exportacao'
+  | 'nbs'
 
 export type LeituraDoPedido = { ok: true; pedido: PedidoDoPainel } | { ok: false; campo: CampoDoPainel; mensagem: string }
 
@@ -203,10 +225,43 @@ export function lerPedido(
 
   // Tomador não informado: só com a caixa marcada (nunca por documento em branco).
   const semTomador = corpo.tomador_nao_informado === true
+  // Cliente no exterior (exportação de serviço): só com a caixa marcada.
+  const noExterior = corpo.tomador_exterior === true
+  if (semTomador && noExterior) return falha('exterior', 'Marque "Tomador não informado" ou "Cliente no exterior", não os dois.')
   let documento = ''
   let nome = ''
   let email: string | null = null
-  if (semTomador) {
+  let exterior: TomadorExterior | null = null
+  if (noExterior) {
+    const nif = texto(corpo.ext_nif)
+    const lido = lerTomadorExterior({
+      nif: nif || undefined,
+      motivo_sem_nif: nif ? undefined : texto(corpo.ext_motivo_sem_nif) || undefined,
+      nome: corpo.nome,
+      endereco_exterior: {
+        pais: corpo.ext_pais,
+        codigo_postal: corpo.ext_codigo_postal,
+        cidade: corpo.ext_cidade,
+        estado: corpo.ext_estado,
+        logradouro: corpo.ext_logradouro,
+        numero: corpo.ext_numero,
+        complemento: corpo.ext_complemento,
+        bairro: corpo.ext_bairro,
+      },
+    })
+    if (!lido.ok) {
+      if (/nome do tomador/.test(lido.erro)) return falha('nome', 'Informe o nome do cliente (até 150 caracteres).')
+      if (/exatamente um|motivo_sem_nif|nif do tomador/.test(lido.erro)) {
+        return falha('exterior', 'Cliente no exterior: informe o NIF (número fiscal do cliente no país dele) ou escolha o motivo de não ter NIF.')
+      }
+      return falha('exterior', `Cliente no exterior: ${lido.erro}.`)
+    }
+    exterior = lido.valor
+    nome = exterior.nome
+    const emailEscrito = texto(corpo.email)
+    email = emailEscrito ? normalizarEmail(emailEscrito) : null
+    if (emailEscrito && !email) return falha('email', 'E-mail inválido. Confira ou deixe em branco.')
+  } else if (semTomador) {
     if (texto(corpo.email)) return falha('email', 'Nota sem tomador não tem e-mail do cliente. Apague o e-mail ou desmarque "Tomador não informado".')
   } else {
     documento = texto(corpo.documento).replace(/\D/g, '')
@@ -304,6 +359,45 @@ export function lerPedido(
     locacao = lida.locacao
   }
 
+  // Exportação de serviço: dados de comércio exterior (campos exp_*), a NBS e as combinações que a Sefin recusa.
+  let exportacao: Exportacao | null = null
+  let nbs: string | null = null
+  if (exterior) {
+    const valorMoeda = texto(corpo.exp_valor_moeda)
+    const lida = lerExportacao({
+      modo_prestacao: texto(corpo.exp_modo_prestacao) || undefined,
+      vinculo: texto(corpo.exp_vinculo) || undefined,
+      moeda: texto(corpo.exp_moeda) || undefined,
+      valor_moeda: valorMoeda ? (lerValor(valorMoeda, { pontoEhMilhar: true }) ?? 'invalido') : undefined,
+      numero_fatura: texto(corpo.exp_numero_fatura) || undefined,
+      contrato_cambio: texto(corpo.exp_contrato_cambio) || undefined,
+      movimentacao_bens: texto(corpo.exp_movimentacao_bens) || undefined,
+      declaracao: texto(corpo.exp_declaracao) || undefined,
+      enviar_mdic: corpo.exp_enviar_mdic === true,
+      pais_prestacao: texto(corpo.exp_pais_prestacao) || undefined,
+    })
+    if (!lida.ok) return falha('exportacao', `Exportação: ${lida.erro}.`)
+    exportacao = lida.valor
+    const problema = problemaDaExportacao({
+      issNoLocal: issNoLocalDaPrestacao(codigo),
+      exigeObra: exigeObra(codigo),
+      exigeEvento: CODIGOS_COM_EVENTO.has(codigo),
+      locacao: ehLocacao(codigo),
+      municipioPrestacao: municipio_prestacao_ibge,
+      paisPrestacao: exportacao?.pais_prestacao ?? null,
+    })
+    if (problema) return falha(problema === 'LOCAL_E_PAIS' ? 'municipio_prestacao' : 'codigo', `Exportação: ${motivoDaExportacao(problema)}.`)
+    try {
+      nbs = parseNbs(texto(corpo.nbs) || null)
+    } catch (error) {
+      if (error instanceof DpsInvalidError) return falha('nbs', `${error.message}.`)
+      throw error
+    }
+    if (corpo.retem_iss === true || corpo.retem_inss === true) return falha('retencao', 'Nota de exportação não tem retenção: desmarque ISS e INSS retidos.')
+  } else if (texto(corpo.ext_nif) || texto(corpo.exp_modo_prestacao)) {
+    return falha('exterior', 'Para cliente no exterior, marque "Cliente no exterior (exportação de serviço)".')
+  }
+
   // Endereço do cliente (campos tomador_*): todos vazios = o da Receita (CNPJ) ou nenhum (CPF).
   const enderecoLido = lerEnderecoEscrito({
     cep: corpo.tomador_cep,
@@ -316,10 +410,13 @@ export function lerPedido(
   if (semTomador && (!enderecoLido.ok || enderecoLido.endereco)) {
     return falha('endereco', 'Nota sem tomador não tem endereço do cliente. Deixe o endereço em branco.')
   }
+  if (exterior && (!enderecoLido.ok || enderecoLido.endereco)) {
+    return falha('endereco', 'Cliente no exterior: o endereço vai nos campos do exterior. Deixe o endereço no Brasil em branco.')
+  }
   if (!enderecoLido.ok) return falha('endereco', `Endereço do cliente: ${enderecoLido.erro}. Preencha CEP, rua, bairro e cidade, ou deixe tudo em branco.`)
 
   let retencao: RetencaoDoPedido | undefined
-  if (typeof corpo.retem_iss === 'boolean' || typeof corpo.retem_inss === 'boolean') {
+  if (!exterior && (typeof corpo.retem_iss === 'boolean' || typeof corpo.retem_inss === 'boolean')) {
     retencao = { iss: corpo.retem_iss === true, inss: corpo.retem_inss === true }
     if (retencao.iss) {
       const aliquota = texto(corpo.aliquota_iss)
@@ -350,16 +447,21 @@ export function lerPedido(
       locacao,
       retencao,
       endereco: enderecoLido.endereco,
+      ...(exterior ? { exterior, exportacao, nbs } : {}),
     },
   }
 }
 
-const payloadDoPedido = (p: PedidoDoPainel, retencao: Retencao | null = null, endereco: EnderecoNacional | null = null) =>
-  payloadDaNota(p.tomadorNaoInformado ? null : { documento: p.documento, nome: p.nome, email: p.email }, { codigo: p.codigo, descricao: p.descricao, municipio_prestacao_ibge: p.municipio_prestacao_ibge, obra: p.obra, locacao: p.locacao ?? null }, p.valor, {
-    retencao,
-    endereco,
-    informacoes_complementares: p.informacoes_complementares,
-  })
+function payloadDoPedido(p: PedidoDoPainel, retencao: Retencao | null = null, endereco: EnderecoNacional | null = null) {
+  const base = payloadDaNota(
+    p.tomadorNaoInformado ? null : { documento: p.documento, nome: p.nome, email: p.email, exterior: p.exterior ?? null },
+    { codigo: p.codigo, descricao: p.descricao, municipio_prestacao_ibge: p.municipio_prestacao_ibge, obra: p.obra, locacao: p.locacao ?? null, exportacao: p.exportacao ?? null },
+    p.valor,
+    { retencao, endereco, informacoes_complementares: p.informacoes_complementares },
+  )
+  // A NBS só entra na exportação (E0318); nas outras notas o payload fica como antes.
+  return p.nbs ? { ...base, servico: { ...base.servico, nbs: p.nbs } } : base
+}
 
 /** Campo do formulário que mostra cada problema de retenção. */
 const CAMPO_DA_RETENCAO: Record<string, CampoDoPainel> = {
@@ -493,21 +595,29 @@ async function avulsa(ctx: Contexto, b: Record<string, unknown>, emitir: boolean
     return errorResponse('EMISSAO_BLOQUEADA', `Não dá para emitir: ${motivo}.`, { bloqueio })
   }
 
+  // Exportação: a NBS é obrigatória (E0318): a da nota, a padrão da empresa ou a da tabela pelo código.
+  if (pedido.exportacao && !pedido.nbs && !resolverRtc(pedido.codigo, { nbs: null, cIndOp: null, cClassTrib: null }).nbs) {
+    const { rows } = await ctx.db.query<{ nbs: string | null }>('select nbs_padrao as nbs from nofiscal.fiscal_tenants where id = $1', [emp.id])
+    if (!rows[0]?.nbs || !nbsExiste(rows[0].nbs)) {
+      return errorResponse('VALIDATION_FAILED', 'Nota de exportação exige a NBS do serviço (por exemplo 1.1502.10.00).', { campo: 'nbs' })
+    }
+  }
+
   // Retenção: as caixas do formulário (ou o padrão da empresa) e, com ISS retido, o endereço do tomador na Receita.
-  // Na locação o ISS não incide: o ISS retido do padrão da empresa não vale.
+  // Na locação o ISS não incide: o ISS retido do padrão da empresa não vale. Na exportação, nenhuma retenção (E0580).
   const padrao = emp.retencao ?? SEM_RETENCAO_PADRAO
   const resolvida = resolverRetencao({
-    padrao: pedido.locacao ? { ...padrao, retem_iss: false, aliquota_iss: null } : padrao,
-    pedido: pedido.retencao,
+    padrao: pedido.exportacao ? SEM_RETENCAO_PADRAO : pedido.locacao ? { ...padrao, retem_iss: false, aliquota_iss: null } : padrao,
+    pedido: pedido.exportacao ? undefined : pedido.retencao,
     valor: pedido.valor,
     regime: emp.regime ?? null,
-    tomadorTipo: pedido.tomadorNaoInformado ? null : tipoDoDocumento(pedido.documento),
+    tomadorTipo: pedido.tomadorNaoInformado || pedido.exterior ? null : tipoDoDocumento(pedido.documento),
   })
   if (!resolvida.ok) {
     return errorResponse('VALIDATION_FAILED', `${motivoDaRetencao(resolvida.problema)}.`, { campo: CAMPO_DA_RETENCAO[resolvida.problema] ?? 'retencao' })
   }
   // Endereço do tomador: o informado, senão o da Receita (CNPJ). Sem ele, só o ISS retido trava (E0237).
-  const achado = pedido.tomadorNaoInformado
+  const achado = pedido.tomadorNaoInformado || pedido.exterior
     ? { endereco: null, consultaFalhou: false, origem: null }
     : await resolverEnderecoDoTomador({ documento: pedido.documento, informado: pedido.endereco ?? null, consulta: ctx.deps.enderecos })
   const endereco = achado.endereco
@@ -547,7 +657,12 @@ async function avulsa(ctx: Contexto, b: Record<string, unknown>, emitir: boolean
       // Sem tomador: `tomador` null e o rótulo para o resumo.
       tomador: pedido.tomadorNaoInformado
         ? null
-        : { documento: pedido.documento, tipo: tipoDoDocumento(pedido.documento), nome: pedido.nome, email: pedido.email },
+        : pedido.exterior
+          ? { documento: pedido.exterior.nif ?? '', tipo: 'exterior', nome: pedido.nome, email: pedido.email }
+          : { documento: pedido.documento, tipo: tipoDoDocumento(pedido.documento), nome: pedido.nome, email: pedido.email },
+      // Exportação: linhas prontas para o resumo (país, NIF, modo, moeda, resultado).
+      exportacao: pedido.exportacao ? linhasDaExportacao(pedido.exportacao, pedido.exterior ?? null) : null,
+      endereco_exterior: pedido.exterior ? pedido.exterior.endereco : null,
       tomador_nao_informado: pedido.tomadorNaoInformado === true,
       tomador_rotulo: pedido.tomadorNaoInformado ? ROTULO_TOMADOR_NAO_INFORMADO : null,
       servico: { codigo: pedido.codigo, nome: nomeDoServico, descricao: pedido.descricao },
