@@ -31,6 +31,10 @@
 // - Tomador não informado (tomador-nao-informado.ts, 27/11/2026): `tomador_nao_informado: true` no payload e a DPS sai
 //   sem `toma` (0-1 nos três XSD). Sem retenção (E0204), sem 17.05.01 (E0234), sem IBSCBS fora da locação (E0187/E0243)
 //   e, no release 2, `indDest 0` sem `dest` (E0908).
+// - Exportação de serviço (exportacao-servico.ts, 30/11/2026): tomador com `nif` ou `motivo_sem_nif` e
+//   `endereco_exterior`, e `servico.exportacao`. Vira `toma/NIF|cNaoNIF` + `end/endExt`, `tribISSQN 3` (com `cPaisResult`
+//   quando prestado no Brasil), `locPrest/cPaisPrestacao` quando prestado no exterior e o grupo `serv/comExt`. Sem
+//   retenção (E0580), NBS obrigatória (E0318) e sem o grupo IBSCBS (a confirmar). Sem os campos, a DPS sai como antes.
 import { lerInfoComplementar, MAX_INFO_COMPLEMENTAR } from './info-complementar.js'
 import {
   ehLocacao,
@@ -43,8 +47,20 @@ import {
   rtcDaLocacao,
   type Locacao,
 } from './locacao.js'
-import { lerMunicipioPrestacao } from './local-prestacao.js'
+import { CODIGOS_COM_EVENTO, issNoLocalDaPrestacao, lerMunicipioPrestacao } from './local-prestacao.js'
 import { exigeObra, grupoObra, lerObra, MOTIVO_SEM_OBRA, type Obra } from './obra.js'
+import {
+  ehTomadorExterior,
+  ExportacaoInvalidaError,
+  grupoComExt,
+  grupoTomaExterior,
+  lerExportacao,
+  lerTomadorExterior,
+  motivoDaExportacao,
+  problemaDaExportacao,
+  type Exportacao,
+  type TomadorExterior,
+} from './exportacao-servico.js'
 import { ALIQUOTA_ISS_MAX, ALIQUOTA_ISS_MIN, enderecoValido, type EnderecoNacional } from './retencao.js'
 import { nbsExiste, resolverRtc, type Rtc } from './rtc/resolver.js'
 import type { SefinTenant } from './sefin.js'
@@ -60,8 +76,14 @@ export const VER_APLIC = 'EmissorNFSe-1.0'
 export const DH_EMI_SKEW_MS = 60_000
 
 export type DpsPayload = {
-  /** `tag` é o elemento do leiaute: `<CPF>` ou `<CNPJ>`. `null` = tomador não informado (`tomador_nao_informado: true`). */
-  tomador: { tag: 'CPF' | 'CNPJ'; documento: string; nome: string; endereco: EnderecoNacional | null } | null
+  /**
+   * `tag` é o elemento do leiaute: `<CPF>` ou `<CNPJ>`; `exterior` = tomador estrangeiro (exportacao-servico.ts), com
+   * `documento` = NIF ou o motivo sem NIF. `null` = tomador não informado (`tomador_nao_informado: true`).
+   */
+  tomador:
+    | { tag: 'CPF' | 'CNPJ'; documento: string; nome: string; endereco: EnderecoNacional | null; exterior?: undefined }
+    | { tag: 'NIF' | 'cNaoNIF'; documento: string; nome: string; endereco: null; exterior: TomadorExterior }
+    | null
   /** `nbs`, `c_ind_op` e `c_class_trib` são opcionais: informados, mandam sobre a tabela (rtc/resolver.ts). */
   servico: {
     codigo_servico_nacional: string
@@ -75,6 +97,8 @@ export type DpsPayload = {
     obra: Obra | null
     /** `IBSCBS/imovel` ou `IBSCBS/bensMoveis` (locacao.ts), só nos códigos 99.03.01 e 99.04.01. */
     locacao: Locacao | null
+    /** `serv/comExt` e `tribISSQN 3` (exportacao-servico.ts); `null` = nota sem exportação. */
+    exportacao: Exportacao | null
   }
   valor: string
   /**
@@ -125,6 +149,10 @@ export function parseDpsPayload(payload: unknown): DpsPayload {
     throw new DpsInvalidError('payload sem tomador ou serviço (sem tomador, informe tomador_nao_informado: true)')
   }
   const tomadorBruto = isObject(payload.tomador) ? payload.tomador : null
+  const exportacao = parseExportacao(payload.servico.exportacao)
+  if (tomadorBruto && ehTomadorExterior(tomadorBruto)) return parseDpsPayloadExterior(payload, payload.servico, tomadorBruto, exportacao)
+  // Exportação de serviço só com o tomador do exterior (exportação com tomador no Brasil: fora desta versão).
+  if (exportacao) throw new DpsInvalidError('exportação de serviço exige o tomador do exterior (nif ou motivo_sem_nif e endereco_exterior)')
   const { cpf, cnpj } = tomadorBruto ?? {}
   if (tomadorBruto && (cpf === undefined) === (cnpj === undefined)) throw new DpsInvalidError('tomador deve ter CPF ou CNPJ, exatamente um')
   if (cpf !== undefined && (typeof cpf !== 'string' || !/^\d{11}$/.test(cpf))) {
@@ -164,10 +192,40 @@ export function parseDpsPayload(payload: unknown): DpsPayload {
       municipio_prestacao_ibge: parseMunicipioPrestacao(payload.servico.municipio_prestacao_ibge),
       obra: parseObra(payload.servico.obra, codigo),
       locacao: parseLocacao(payload.servico.locacao, codigo, valor),
+      exportacao: null,
     },
     valor,
     retencao: parseRetencao(payload.retencao, valor),
     informacoes_complementares: parseInfoComplementar(payload.informacoes_complementares),
+  }
+}
+
+function parseExportacao(bruto: unknown): Exportacao | null {
+  const lida = lerExportacao(bruto)
+  if (!lida.ok) throw new DpsInvalidError(`exportacao: ${lida.erro}`)
+  return lida.valor
+}
+
+/** Payload com tomador do exterior: só na nota de exportação (E0330: comExt obrigatório com tomador estrangeiro). */
+function parseDpsPayloadExterior(
+  payload: Record<string, unknown>,
+  servico: Record<string, unknown>,
+  bruto: Record<string, unknown>,
+  exportacao: Exportacao | null,
+): DpsPayload {
+  const lido = lerTomadorExterior(bruto)
+  if (!lido.ok) throw new DpsInvalidError(lido.erro)
+  if (!exportacao) {
+    throw new DpsInvalidError('tomador do exterior só na nota de exportação de serviço: informe servico.exportacao (modo de prestação, moeda...)')
+  }
+  // O resto (serviço, valor, retenção, informações complementares) passa pela mesma leitura da nota nacional; o
+  // tomador provisório só existe aqui e é trocado logo abaixo.
+  const comum = parseDpsPayload({ ...payload, tomador: { cpf: '00000000000', nome: lido.valor.nome }, servico: { ...servico, exportacao: undefined } })
+  const t = lido.valor
+  return {
+    ...comum,
+    tomador: { tag: t.nif ? 'NIF' : 'cNaoNIF', documento: (t.nif ?? t.motivo_sem_nif) as string, nome: t.nome, endereco: null, exterior: t },
+    servico: { ...comum.servico, exportacao },
   }
 }
 
@@ -485,6 +543,20 @@ export function buildDps({ tenant, serie, numero, payload, now, opcoes = OPCOES_
   if (mei && (iss || inss || irrf || csrf)) throw new DpsInvalidError('MEI não tem retenção de ISS nem de INSS')
   // IRRF e PIS/COFINS/CSLL retidos na fonte são do Presumido e do Real (o Simples recolhe pelo DAS).
   if (!naoOptante && (irrf || csrf)) throw new DpsInvalidError('IRRF e PIS/COFINS/CSLL retidos só para Lucro Presumido ou Real')
+  const exportacao = data.servico.exportacao
+  if (exportacao) {
+    // E0580: sem retenção na exportação; o tomador do exterior também não retém tributo federal.
+    if (iss || inss || irrf || csrf) throw new DpsInvalidError('nota de exportação de serviço não tem retenção (ISS, INSS, IRRF ou PIS/COFINS/CSLL)')
+    const problema = problemaDaExportacao({
+      issNoLocal: issNoLocalDaPrestacao(codigo),
+      exigeObra: exigeObra(codigo),
+      exigeEvento: CODIGOS_COM_EVENTO.has(codigo),
+      locacao,
+      municipioPrestacao: data.servico.municipio_prestacao_ibge,
+      paisPrestacao: exportacao.pais_prestacao,
+    })
+    if (problema) throw new DpsInvalidError(motivoDaExportacao(problema))
+  }
   if (!data.tomador) {
     // E0204: retenção pelo tomador exige o tomador identificado; as federais, também (quem retém é ele).
     if (iss || inss || irrf || csrf) throw new DpsInvalidError(MOTIVO_RETENCAO_SEM_TOMADOR)
@@ -508,9 +580,18 @@ export function buildDps({ tenant, serie, numero, payload, now, opcoes = OPCOES_
     : null
   // Sem retenção, pAliq fica de fora (E0625); com ISS retido de ME/EPP, é obrigatório (E0621/E0628). Não optante nunca
   // leva pAliq: o convênio dos municípios atendidos está ativo e a Sefin usa a alíquota municipal (E0617).
+  const exterior = data.tomador?.exterior ?? null
   const tribMun = locacao
     ? // E0532: 99.XX.XX é não incidência; sem retenção (E0580) nem alíquota (E0602).
       el('tribMun', [leaf('tribISSQN', '4'), leaf('tpRetISSQN', '1')])
+    : exportacao
+    ? // tribISSQN 3: sem retenção (E0580) nem alíquota (E0602). Prestado no Brasil, o país do resultado é obrigatório
+      // (cenários 58 e 62, E0590); no exterior, proibido (E0591).
+      el('tribMun', [
+        leaf('tribISSQN', '3'),
+        exportacao.pais_prestacao ? null : leaf('cPaisResult', exportacao.pais_resultado ?? exterior?.endereco.pais),
+        leaf('tpRetISSQN', '1'),
+      ])
     : iss
     ? el('tribMun', [leaf('tribISSQN', '1'), leaf('tpRetISSQN', '2'), naoOptante ? null : leaf('pAliq', iss.aliquota)])
     : el('tribMun', [leaf('tribISSQN', '1'), leaf('tpRetISSQN', '1')])
@@ -536,7 +617,11 @@ export function buildDps({ tenant, serie, numero, payload, now, opcoes = OPCOES_
       })
   // A NBS informada (na nota ou como padrão da empresa) vai sempre; a da tabela, só junto do IBSCBS. Na locação, sempre
   // (E0322: IBSCBS exige NBS).
-  const cNBS = rtc.nbs && (rtc.nbs.origem !== 'tabela' || opcoes.ibscbs || locacao) ? leaf('cNBS', rtc.nbs.codigo) : null
+  // Exportação: NBS sempre (E0318), inclusive a da tabela; sem nenhuma, a DPS não sai.
+  if (exportacao && !rtc.nbs) {
+    throw new DpsInvalidError('exportação de serviço exige a NBS (E0318): informe servico.nbs (ex.: 1.1502.10.00) ou a NBS padrão da empresa')
+  }
+  const cNBS = rtc.nbs && (rtc.nbs.origem !== 'tabela' || opcoes.ibscbs || locacao || exportacao) ? leaf('cNBS', rtc.nbs.codigo) : null
   // Outro local da prestação: o cIndOp da tabela supõe o local padrão, e o local muda a localidade do IBS/CBS (E1521,
   // Anexo B). Sem o cIndOp informado na nota, a DPS sai sem o grupo, que é opcional para Simples e MEI em 2026.
   const local = data.servico.municipio_prestacao_ibge
@@ -554,7 +639,8 @@ export function buildDps({ tenant, serie, numero, payload, now, opcoes = OPCOES_
       ? grupoIbsCbs(leiaute, rtc.ibscbs, data.servico.locacao)
       : null
     : // Sem tomador, sem o grupo (opcional em 2026): o cIndOp da tabela pode pôr o local no adquirente (E0187, E0243).
-      opcoes.ibscbs && ibscbsPermitido && data.tomador && 'cst' in rtc.ibscbs
+      // Exportação: sem o grupo (não há cIndOp/cClassTrib de exportação em fonte oficial; a confirmar).
+      opcoes.ibscbs && ibscbsPermitido && data.tomador && !exportacao && 'cst' in rtc.ibscbs
       ? grupoIbsCbs(leiaute, rtc.ibscbs)
       : null
   const cTribNac = leaf('cTribNac', data.servico.codigo_servico_nacional)
@@ -563,6 +649,20 @@ export function buildDps({ tenant, serie, numero, payload, now, opcoes = OPCOES_
   // TCServ: locPrest, cServ, comExt, obra, atvEvento, infoCompl (igual nos dois XSD). Em TCInfoCompl, xInfComp é o
   // último (depois de idDocTec, docRef, xPed e gItemPed, que a nó não usa).
   const infoCompl = data.informacoes_complementares ? el('infoCompl', leaf('xInfComp', data.informacoes_complementares)) : null
+  let comExt: string | null = null
+  if (exportacao) {
+    try {
+      comExt = grupoComExt(exportacao, leiaute)
+    } catch (error) {
+      if (error instanceof ExportacaoInvalidaError) throw new DpsInvalidError(error.message)
+      throw error
+    }
+  }
+  const toma = !data.tomador
+    ? null
+    : exterior
+      ? grupoTomaExterior(exterior)
+      : el('toma', [leaf(data.tomador.tag, data.tomador.documento), leaf('xNome', data.tomador.nome), tomaEnd])
 
   const infDps = el(
     'infDPS',
@@ -582,13 +682,14 @@ export function buildDps({ tenant, serie, numero, payload, now, opcoes = OPCOES_
         el('regTrib', regTrib),
       ]),
       // Tomador não informado: o grupo `toma` (0-1) fica de fora inteiro.
-      data.tomador ? el('toma', [leaf(data.tomador.tag, data.tomador.documento), leaf('xNome', data.tomador.nome), tomaEnd]) : null,
+      toma,
       // Release 2: indDest 1-1 em infDPS (0 = o destinatário é o próprio tomador; sem o grupo dest, E0908). Sem tomador,
       // também 0: com 1, a Sefin exigiria o grupo dest (E0910).
       leiaute === 'nt009r2' ? leaf('indDest', '0') : null,
       el('serv', [
-        el('locPrest', leaf('cLocPrestacao', local ?? ibge)),
+        el('locPrest', exportacao?.pais_prestacao ? leaf('cPaisPrestacao', exportacao.pais_prestacao) : leaf('cLocPrestacao', local ?? ibge)),
         cServ,
+        comExt,
         data.servico.obra ? grupoObra(data.servico.obra) : null,
         infoCompl,
       ]),

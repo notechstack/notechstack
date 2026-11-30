@@ -4,13 +4,32 @@
 // (CRT 4), venda ou remessa (natureza da operação pelo CFOP, natureza.ts) interna ou interestadual, vários itens, destinatário PF/PJ, frete, pagamento. ICMS
 // por CSOSN 101/102/103/300/400/500; PIS/COFINS sem valor (CST 49, 99 ou 07/08/09). Transporte: modalidade do frete,
 // transportador e volumes (grupo transp, sem retenção de ICMS do transporte nem veículo). Sem ST calculada, sem DIFAL,
-// sem exportação. A ordem dos elementos segue o XSD; o teste valida contra ele.
+// exportação (CFOP 7.xxx) e importação (nota de entrada, CFOP 3.xxx) com destinatário no exterior: comex.ts. A ordem dos
+// elementos segue o XSD; o teste valida contra ele.
 import { randomInt } from 'node:crypto'
-import { el, leaf } from '../xml.js'
+import { el, escapeXml, leaf } from '../xml.js'
 import { cnpjValido, cpfValido } from '../agente/documentos.js'
 import { CODIGO_UF, TP_AMB, UFS, type AmbienteNfe, type Uf } from './autorizadores.js'
 import { MUNICIPIOS_IBGE } from './municipios-ibge.js'
 import { avisosDaNatureza, LIMITE_NATUREZA, naturezaDaNota } from './natureza.js'
+import {
+  enderecoExterior,
+  grupoDI,
+  grupoExporta,
+  impostosImportacao,
+  operacaoDosItens,
+  totaisImportacao,
+  validarDestinatarioExterior,
+  validarExportacao,
+  validarImportacao,
+  validarItemImportacao,
+  type CstPisCofinsEntrada,
+  type DestinatarioExterior,
+  type ExportacaoNfe,
+  type ImportacaoDoItem,
+  type ImportacaoNfe,
+  type OperacaoNfe,
+} from './comex.js'
 
 export const VERSAO_NFE = '4.00'
 export const NS_NFE = 'http://www.portalfiscal.inf.br/nfe'
@@ -48,10 +67,17 @@ export type Destinatario = {
   inscricaoEstadual?: string | null
   email?: string | null
   endereco: Endereco
+  /**
+   * Destinatário no exterior (comex.ts): exportação (CFOP 7) ou importação (CFOP 3). `documento` fica vazio; do
+   * `endereco` valem rua, número, complemento, bairro e telefone (o município vira 9999999 EXTERIOR, UF EX).
+   */
+  exterior?: DestinatarioExterior | null
 }
 
-export type Csosn = '101' | '102' | '103' | '300' | '400' | '500'
-export type CstPisCofins = '07' | '08' | '09' | '49' | '99'
+/** 900 só na nota de importação (entrada). */
+export type Csosn = '101' | '102' | '103' | '300' | '400' | '500' | '900'
+/** 98 só na importação (entrada). */
+export type CstPisCofins = '07' | '08' | '09' | '49' | '99' | CstPisCofinsEntrada
 
 export type Item = {
   codigo: string
@@ -74,6 +100,8 @@ export type Item = {
   desconto?: number | null
   outros?: number | null
   informacoes?: string | null
+  /** Nota de importação: DI/adição, II, IPI e ICMS do item (comex.ts). */
+  importacao?: ImportacaoDoItem | null
 }
 
 export type Pagamento = {
@@ -142,6 +170,10 @@ export type NfeInput = {
   pagamentos: Pagamento[]
   informacoesComplementares?: string | null
   responsavelTecnico?: ResponsavelTecnico | null
+  /** Exportação: UF e local de embarque (grupo exporta). Obrigatório com CFOP 7, proibido fora dele. */
+  exportacao?: ExportacaoNfe | null
+  /** Importação: a DI ou DUImp (grupo DI de cada item). Obrigatório com CFOP 3. */
+  importacao?: ImportacaoNfe | null
   /** Código numérico de 8 dígitos da chave; sorteado quando ausente (nos testes, fixo). */
   codigoNumerico?: string
   versaoAplicativo?: string
@@ -297,18 +329,32 @@ export function validarNfe(input: NfeInput): string[] {
   if (!/^\d{2,14}$/.test(soDigitos(e.inscricaoEstadual))) p.push('emitente: inscrição estadual obrigatória para NF-e')
   validarEndereco('emitente', e.endereco, p, true)
   const doc = soDigitos(d.documento)
-  if (doc.length !== 11 && doc.length !== 14) p.push('destinatário: CPF ou CNPJ inválido')
+  const ext = d.exterior ?? null
   if (vazio(d.nome)) p.push('destinatário: nome obrigatório')
-  if (d.indicadorIE === '1' && !/^\d{2,14}$/.test(soDigitos(d.inscricaoEstadual))) {
-    p.push('destinatário: contribuinte (indicador 1) precisa de inscrição estadual')
+  if (ext) {
+    validarDestinatarioExterior({ documento: d.documento, indicadorIE: d.indicadorIE, inscricaoEstadual: d.inscricaoEstadual, exterior: ext }, p)
+    if (vazio(d.endereco.logradouro)) p.push('destinatário: logradouro obrigatório')
+    if (vazio(d.endereco.numero)) p.push('destinatário: número do endereço obrigatório (use "S/N")')
+    if (vazio(d.endereco.bairro)) p.push('destinatário: bairro obrigatório')
+  } else {
+    if (doc.length !== 11 && doc.length !== 14) p.push('destinatário: CPF ou CNPJ inválido')
+    if (d.indicadorIE === '1' && !/^\d{2,14}$/.test(soDigitos(d.inscricaoEstadual))) {
+      p.push('destinatário: contribuinte (indicador 1) precisa de inscrição estadual')
+    }
+    if (doc.length === 11 && d.indicadorIE === '1') p.push('destinatário: pessoa física não pode ser contribuinte com IE nesta versão')
+    if (d.indicadorIE === '2' && UFS_SEM_ISENTO.has(d.endereco.uf)) {
+      p.push(`destinatário: a Sefaz de ${d.endereco.uf} não aceita contribuinte isento; informe a IE do destinatário ou deixe a IE vazia (não contribuinte)`)
+    }
+    validarEndereco('destinatário', d.endereco, p, false)
   }
-  if (doc.length === 11 && d.indicadorIE === '1') p.push('destinatário: pessoa física não pode ser contribuinte com IE nesta versão')
-  if (d.indicadorIE === '2' && UFS_SEM_ISENTO.has(d.endereco.uf)) {
-    p.push(`destinatário: a Sefaz de ${d.endereco.uf} não aceita contribuinte isento; informe a IE do destinatário ou deixe a IE vazia (não contribuinte)`)
-  }
-  validarEndereco('destinatário', d.endereco, p, false)
   if (input.itens.length === 0) p.push('a nota precisa de pelo menos um item')
   if (input.itens.length > 990) p.push('a NF-e aceita no máximo 990 itens')
+  const operacao = operacaoDosItens(input.itens.map((i) => i.cfop), Boolean(ext))
+  if (operacao === 'mista') p.push('destinatário no exterior: todos os itens com CFOP 7xxx (exportação) ou todos com CFOP 3xxx (importação)')
+  if (operacao === 'exportacao') validarExportacao(input.exportacao, p)
+  else if (input.exportacao) p.push('dados de exportação (embarque) só na nota de exportação (CFOP 7xxx, destinatário no exterior; rejeição 356)')
+  if (operacao === 'importacao') validarImportacao(input.importacao, input.emissao, p)
+  else if (input.importacao) p.push('dados de importação (DI) só na nota de importação (CFOP 3xxx, fornecedor no exterior)')
   const interestadual = e.endereco.uf !== d.endereco.uf
   input.itens.forEach((item, i) => {
     const n = `item ${i + 1}`
@@ -318,12 +364,22 @@ export function validarNfe(input: NfeInput): string[] {
     if (item.cest && !/^\d{7}$/.test(soDigitos(item.cest))) p.push(`${n}: CEST deve ter 7 dígitos`)
     const cfop = soDigitos(item.cfop)
     if (!/^\d{4}$/.test(cfop)) p.push(`${n}: CFOP deve ter 4 dígitos`)
+    else if (ext) {
+      if (cfop[0] !== '7' && cfop[0] !== '3') p.push(`${n}: destinatário no exterior pede CFOP 7xxx (exportação) ou 3xxx (importação)`)
+    } else if (cfop[0] === '7' || cfop[0] === '3') p.push(`${n}: CFOP ${cfop[0]}xxx é de operação com o exterior: informe o destinatário no exterior`)
     else if (interestadual && cfop[0] !== '6') p.push(`${n}: operação interestadual pede CFOP 6xxx`)
     else if (!interestadual && cfop[0] !== '5') p.push(`${n}: operação dentro do estado pede CFOP 5xxx`)
     if (!(item.quantidade > 0)) p.push(`${n}: quantidade deve ser maior que zero`)
     if (!(item.valorUnitario > 0)) p.push(`${n}: valor unitário deve ser maior que zero`)
     if (vazio(item.unidade) || limpo(item.unidade).length > 6) p.push(`${n}: unidade de 1 a 6 caracteres`)
-    if (!['101', '102', '103', '300', '400', '500'].includes(item.csosn)) p.push(`${n}: CSOSN não suportado (${item.csosn})`)
+    if (operacao === 'importacao') validarItemImportacao(item, input.importacao?.di, n, p)
+    else {
+      if (!['101', '102', '103', '300', '400', '500'].includes(item.csosn)) p.push(`${n}: CSOSN não suportado (${item.csosn})`)
+      if (item.importacao) p.push(`${n}: dados de importação só na nota de importação (CFOP 3xxx)`)
+      if (item.cstPisCofins === '98') p.push(`${n}: CST 98 de PIS/COFINS só na entrada (importação)`)
+    }
+    // 527: CFOP de exportação pede CSOSN 300 (imune).
+    if (operacao === 'exportacao' && item.csosn !== '300') p.push(`${n}: na exportação o ICMS é imune: CSOSN 300 (rejeição 527)`)
     if (item.csosn === '101' && !(Number(item.aliquotaCreditoSN) > 0)) p.push(`${n}: CSOSN 101 pede a alíquota do crédito`)
     if (item.origem && !/^[0-8]$/.test(item.origem)) p.push(`${n}: origem da mercadoria de 0 a 8`)
     if (item.gtin && !gtinValido(item.gtin)) p.push(`${n}: GTIN inválido (8, 12, 13 ou 14 dígitos com o dígito verificador certo)`)
@@ -439,7 +495,9 @@ export function calcularTotais(itens: Item[]) {
   const seguro = soma((i) => centavos(i.seguro ?? 0))
   const desconto = soma((i) => centavos(i.desconto ?? 0))
   const outros = soma((i) => centavos(i.outros ?? 0))
-  return { produtos, frete, seguro, desconto, outros, nota: produtos - desconto + frete + seguro + outros }
+  // Importação: II e IPI entram no vNF (W16); fora dela são zero.
+  const imp = totaisImportacao(itens)
+  return { produtos, frete, seguro, desconto, outros, nota: produtos - desconto + frete + seguro + outros + imp.ii + imp.ipi }
 }
 
 // --- montagem --------------------------------------------------------------------------------------------------
@@ -567,13 +625,14 @@ function icms(item: Item): string {
 }
 
 function pisCofins(tag: 'PIS' | 'COFINS', cst: CstPisCofins): string {
+  // 98 (outras operações de entrada) e 99 vão em PISOutr/COFINSOutr, sem valor, como o 49.
   if (cst === '07' || cst === '08' || cst === '09') return el(tag, el(`${tag}NT`, leaf('CST', cst)))
   const aliq = tag === 'PIS' ? 'pPIS' : 'pCOFINS'
   const valor = tag === 'PIS' ? 'vPIS' : 'vCOFINS'
   return el(tag, el(`${tag}Outr`, [leaf('CST', cst), leaf('vBC', '0.00'), leaf(aliq, '0.0000'), leaf(valor, '0.00')]))
 }
 
-function detalhe(item: Item, n: number): string {
+function detalhe(item: Item, n: number, di: ImportacaoNfe['di'] | null = null): string {
   const gtin = item.gtin ? item.gtin : 'SEM GTIN'
   const qCom = decN(item.quantidade, 4, 4)
   const vUn = decN(item.valorUnitario, 2, 10)
@@ -602,8 +661,13 @@ function detalhe(item: Item, n: number): string {
         item.desconto ? leaf('vDesc', dec2(centavos(item.desconto))) : null,
         item.outros ? leaf('vOutro', dec2(centavos(item.outros))) : null,
         leaf('indTot', '1'),
+        di && item.importacao ? grupoDI(di, item.importacao, n, txt) : null,
       ]),
-      el('imposto', [icms(item), pisCofins('PIS', cst), pisCofins('COFINS', cst)]),
+      el('imposto', [
+        ...(di && item.importacao ? impostosImportacao(item.importacao, item.origem ?? '0') : [icms(item)]),
+        pisCofins('PIS', cst),
+        pisCofins('COFINS', cst),
+      ]),
       leaf('infAdProd', opt(item.informacoes, 500)),
     ],
     { nItem: String(n) },
@@ -658,8 +722,15 @@ export function montarNfe(input: NfeInput): NfeMontada {
   })
   const id = `NFe${chave}`
   const t = calcularTotais(input.itens)
-  const idDest = e.endereco.uf === d.endereco.uf ? '1' : '2'
-  const consumidorFinal = input.consumidorFinal ?? (d.indicadorIE === '9' ? '1' : '0')
+  const ext = d.exterior ?? null
+  const operacao: OperacaoNfe = operacaoDosItens(input.itens.map((i) => i.cfop), Boolean(ext)) as OperacaoNfe
+  const importacao = operacao === 'importacao'
+  const imp = totaisImportacao(input.itens)
+  const idDest = ext ? '3' : e.endereco.uf === d.endereco.uf ? '1' : '2'
+  // Com o exterior, 0 se ninguém disser (a 696 não vale com idDest 3; a confirmar). Senão, como antes.
+  const consumidorFinal = input.consumidorFinal ?? (ext ? '0' : d.indicadorIE === '9' ? '1' : '0')
+  // Importação (entrada): presença "não se aplica" (0) se ninguém disser.
+  const presenca = input.presenca ?? (importacao ? '0' : '9')
   const docDest = soDigitos(d.documento)
   const nomeDest = input.ambiente === 'homologacao' ? NOME_HOMOLOGACAO : txt(d.nome, 60)
 
@@ -671,7 +742,7 @@ export function montarNfe(input: NfeInput): NfeMontada {
     leaf('serie', String(input.serie)),
     leaf('nNF', String(input.numero)),
     leaf('dhEmi', dataHoraBrasilia(input.emissao)),
-    leaf('tpNF', '1'),
+    leaf('tpNF', importacao ? '0' : '1'),
     leaf('idDest', idDest),
     leaf('cMunFG', soDigitos(e.endereco.codigoMunicipio)),
     leaf('tpImp', '1'),
@@ -680,10 +751,10 @@ export function montarNfe(input: NfeInput): NfeMontada {
     leaf('tpAmb', TP_AMB[input.ambiente]),
     leaf('finNFe', '1'),
     leaf('indFinal', consumidorFinal),
-    leaf('indPres', input.presenca ?? '9'),
+    leaf('indPres', presenca),
     // NT 2020.006 (rejeição 434): com indPres 2, 3, 4 ou 9, o indicativo de intermediador é obrigatório. 0 = operação sem
     // intermediador (venda no site ou na loja da própria empresa).
-    ['2', '3', '4', '9'].includes(input.presenca ?? '9') ? leaf('indIntermed', '0') : null,
+    ['2', '3', '4', '9'].includes(presenca) ? leaf('indIntermed', '0') : null,
     leaf('procEmi', '0'),
     // Sem marca (white label, 17/11/2026): o XML chega ao cliente final do parceiro.
     leaf('verProc', txt(input.versaoAplicativo ?? 'Emissor NF-e 1.0', 20)),
@@ -698,19 +769,28 @@ export function montarNfe(input: NfeInput): NfeMontada {
     leaf('CRT', e.crt),
   ])
 
-  const dest = el('dest', [
-    docDest.length === 14 ? leaf('CNPJ', docDest) : leaf('CPF', docDest),
-    leaf('xNome', nomeDest),
-    endereco('enderDest', d.endereco),
-    leaf('indIEDest', d.indicadorIE),
-    d.indicadorIE === '1' ? leaf('IE', soDigitos(d.inscricaoEstadual)) : null,
-    leaf('email', opt(d.email, 60)),
-  ])
+  const dest = ext
+    ? // Exterior: idEstrangeiro (vazio vale, 720), endereço EXTERIOR/EX, não contribuinte (790) e sem IE (925).
+      el('dest', [
+        `<idEstrangeiro>${escapeXml((ext.idEstrangeiro ?? '').trim())}</idEstrangeiro>`,
+        leaf('xNome', nomeDest),
+        enderecoExterior(d.endereco, ext, txt),
+        leaf('indIEDest', '9'),
+        leaf('email', opt(d.email, 60)),
+      ])
+    : el('dest', [
+        docDest.length === 14 ? leaf('CNPJ', docDest) : leaf('CPF', docDest),
+        leaf('xNome', nomeDest),
+        endereco('enderDest', d.endereco),
+        leaf('indIEDest', d.indicadorIE),
+        d.indicadorIE === '1' ? leaf('IE', soDigitos(d.inscricaoEstadual)) : null,
+        leaf('email', opt(d.email, 60)),
+      ])
 
   const zero = '0.00'
   const total = el('total', el('ICMSTot', [
-    leaf('vBC', zero),
-    leaf('vICMS', zero),
+    leaf('vBC', dec2(imp.bcIcms)),
+    leaf('vICMS', dec2(imp.icms)),
     leaf('vICMSDeson', zero),
     leaf('vFCP', zero),
     leaf('vBCST', zero),
@@ -721,8 +801,8 @@ export function montarNfe(input: NfeInput): NfeMontada {
     leaf('vFrete', dec2(t.frete)),
     leaf('vSeg', dec2(t.seguro)),
     leaf('vDesc', dec2(t.desconto)),
-    leaf('vII', zero),
-    leaf('vIPI', zero),
+    leaf('vII', dec2(imp.ii)),
+    leaf('vIPI', dec2(imp.ipi)),
     leaf('vIPIDevol', zero),
     leaf('vPIS', zero),
     leaf('vCOFINS', zero),
@@ -760,7 +840,19 @@ export function montarNfe(input: NfeInput): NfeMontada {
 
   const infNFe = el(
     'infNFe',
-    [ide, emit, dest, ...input.itens.map((item, i) => detalhe(item, i + 1)), total, transp, pag, infAdic, infRespTec],
+    [
+      ide,
+      emit,
+      dest,
+      ...input.itens.map((item, i) => detalhe(item, i + 1, importacao ? (input.importacao?.di ?? null) : null)),
+      total,
+      transp,
+      pag,
+      infAdic,
+      // exporta vem depois de infAdic e antes de infRespTec (XSD).
+      operacao === 'exportacao' && input.exportacao ? grupoExporta(input.exportacao, txt) : null,
+      infRespTec,
+    ],
     { Id: id, versao: VERSAO_NFE },
   )
   return { xml: el('NFe', infNFe, { xmlns: NS_NFE }), chave, id, totais: { ...t } }

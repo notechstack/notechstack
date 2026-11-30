@@ -11,11 +11,16 @@ export type Endereco = {
   cMun: string | null
   UF: string | null
   CEP: string | null
+  /** `end/endExt` (tomador do exterior): país ISO2, código postal, cidade e estado/província. */
+  exterior?: { cPais: string | null; cEndPost: string | null; xCidade: string | null; xEstProvReg: string | null } | null
 }
 
 export type Pessoa = {
   CNPJ: string | null
   CPF: string | null
+  /** Tomador do exterior: `NIF` ou `cNaoNIF` (1 dispensado, 2 não exigência). */
+  NIF?: string | null
+  cNaoNIF?: string | null
   IM: string | null
   xNome: string | null
   fone: string | null
@@ -63,9 +68,35 @@ export type NfseData = {
     xInfComp: string | null
     /** `IBSCBS` da DPS (NT 009): classificação e, na locação, o imóvel ou os bens móveis. */
     ibscbs: IbsCbsDps | null
+    /** `serv/locPrest/cPaisPrestacao`: serviço prestado no exterior. */
+    cPaisPrestacao: string | null
+    /** `tribMun/cPaisResult`: país do resultado do serviço exportado. */
+    cPaisResult: string | null
+    /** `serv/comExt` (exportação de serviço). */
+    comExt: ComExtDps | null
   }
   /** `infNFSe/IBSCBS`: o que a Sefin calculou de IBS e CBS (só quando a DPS levou o grupo). */
   ibscbsNfse: { xLocalidadeIncid: string | null; vBC: string | null; vIBSTot: string | null; vCBS: string | null; vTotNF: string | null } | null
+}
+
+/** `serv/comExt` nos três leiautes; `r2` = release 2 da NT 009 (tabela nova de `mdPrestacao`, `nDUIMP`/`nDUE`). */
+export type ComExtDps = {
+  r2: boolean
+  mdPrestacao: string | null
+  vincPrest: string | null
+  tpMoeda: string | null
+  vServMoeda: string | null
+  nFatura: string | null
+  vFatura: string | null
+  mecAFComexP: string | null
+  mecAFComexT: string | null
+  movTempBens: string | null
+  /** `nDI` (v1.01, release 1) ou `nDUIMP` (release 2). */
+  declImportacao: string | null
+  /** `nRE` (v1.01, release 1) ou `nDUE` (release 2). */
+  declExportacao: string | null
+  mdic: string | null
+  nContCambio: string | null
 }
 
 export type ImovelDps = {
@@ -144,6 +175,7 @@ function endereco(parent: El | null): Endereco | null {
   }
   const end = child(parent, 'end')
   if (!end) return null
+  const ext = child(end, 'endExt')
   return {
     xLgr: text(end, 'xLgr'),
     nro: text(end, 'nro'),
@@ -152,6 +184,9 @@ function endereco(parent: El | null): Endereco | null {
     cMun: text(end, 'endNac', 'cMun'),
     UF: null,
     CEP: text(end, 'endNac', 'CEP'),
+    ...(ext
+      ? { exterior: { cPais: text(ext, 'cPais'), cEndPost: text(ext, 'cEndPost'), xCidade: text(ext, 'xCidade'), xEstProvReg: text(ext, 'xEstProvReg') } }
+      : {}),
   }
 }
 
@@ -159,6 +194,7 @@ function pessoa(node: El | null): Pessoa {
   return {
     CNPJ: text(node, 'CNPJ'),
     CPF: text(node, 'CPF'),
+    ...(child(node, 'NIF') || child(node, 'cNaoNIF') ? { NIF: text(node, 'NIF'), cNaoNIF: text(node, 'cNaoNIF') } : {}),
     IM: text(node, 'IM'),
     xNome: text(node, 'xNome'),
     fone: text(node, 'fone'),
@@ -185,6 +221,26 @@ function tribFed(node: El | null): TribFed | null {
           tpRetPisCofins: text(pc, 'tpRetPisCofins'),
         }
       : null,
+  }
+}
+
+function comExtDps(node: El | null, r2: boolean): ComExtDps | null {
+  if (!node) return null
+  return {
+    r2,
+    mdPrestacao: text(node, 'mdPrestacao'),
+    vincPrest: text(node, 'vincPrest'),
+    tpMoeda: text(node, 'tpMoeda'),
+    vServMoeda: text(node, 'vServMoeda'),
+    nFatura: text(node, 'nFatura'),
+    vFatura: text(node, 'vFatura'),
+    mecAFComexP: text(node, 'mecAFComexP'),
+    mecAFComexT: text(node, 'mecAFComexT'),
+    movTempBens: text(node, 'movTempBens'),
+    declImportacao: text(node, 'nDUIMP') ?? text(node, 'nDI'),
+    declExportacao: text(node, 'nDUE') ?? text(node, 'nRE'),
+    mdic: text(node, 'mdic'),
+    nContCambio: text(node, 'nContCambio'),
   }
 }
 
@@ -299,6 +355,10 @@ export function parseNfseXml(xml: string): NfseData {
       // Leiaute 1.01: serv/infoCompl/xInfComp (o caminho infAdic não existe no XSD; fica só por compatibilidade).
       xInfComp: text(infDps, 'serv', 'infoCompl', 'xInfComp') ?? text(infDps, 'infAdic', 'xInfComp'),
       ibscbs: ibscbsDps(child(infDps, 'IBSCBS')),
+      cPaisPrestacao: text(infDps, 'serv', 'locPrest', 'cPaisPrestacao'),
+      cPaisResult: text(valoresDps, 'trib', 'tribMun', 'cPaisResult'),
+      // Release 2: `indDest` em infDPS (fora do IBSCBS).
+      comExt: comExtDps(child(infDps, 'serv', 'comExt'), child(infDps, 'indDest') !== null),
     },
     ibscbsNfse: child(inf, 'IBSCBS')
       ? {

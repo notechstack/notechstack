@@ -13,7 +13,7 @@
 // isso. CFOP fora da tabela, sem natureza informada: "Venda de mercadoria", como antes, com aviso no resumo.
 import type { Item, Pagamento } from './nfe-builder.js'
 
-export type TipoDaOperacao = 'venda' | 'remessa' | 'retorno' | 'devolucao' | 'transferencia'
+export type TipoDaOperacao = 'venda' | 'remessa' | 'retorno' | 'devolucao' | 'transferencia' | 'compra'
 
 export const NATUREZA_PADRAO = 'Venda de mercadoria'
 export const LIMITE_NATUREZA = 60
@@ -64,9 +64,20 @@ export const NATUREZA_POR_CFOP: Record<string, { natureza: string; tipo: TipoDaO
 
 const digitos = (v: unknown) => String(v ?? '').replace(/\D/g, '')
 
+// Exterior (comex.ts, 30/11/2026): 7xxx de venda é "Exportação de mercadoria"; 3xxx é a entrada da importação, sem
+// venda (sem pagamento, tPag 90, se ninguém disser outra forma).
+const IMPORTACAO: Record<string, string> = {
+  '101': 'Importação para industrialização',
+  '102': 'Importação para comercialização',
+  '551': 'Importação de bem para o ativo imobilizado',
+  '556': 'Importação de material de uso e consumo',
+}
+
 /** Natureza e tipo do CFOP pela tabela; null quando o CFOP não está nela. */
 export function naturezaDoCfop(cfop: string): { natureza: string; tipo: TipoDaOperacao } | null {
   const c = digitos(cfop)
+  if (/^7\d{3}$/.test(c)) return NATUREZA_POR_CFOP[c.slice(1)]?.tipo === 'venda' ? { natureza: 'Exportação de mercadoria', tipo: 'venda' } : null
+  if (/^3\d{3}$/.test(c)) return { natureza: IMPORTACAO[c.slice(1)] ?? 'Importação de mercadoria', tipo: 'compra' }
   if (!/^[56]\d{3}$/.test(c)) return null
   return NATUREZA_POR_CFOP[c.slice(1)] ?? null
 }

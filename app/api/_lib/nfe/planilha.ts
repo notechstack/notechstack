@@ -3,6 +3,12 @@
 // pagamento e natureza da operação são da nota: valem o que estiver preenchido em qualquer linha dela, e linhas que os repetem diferente
 // recusam a nota. Sem `natureza_operacao`, a natureza sai do CFOP (natureza.ts), e a nota sem venda (remessa etc.)
 // sem `forma_pagamento` sai "sem pagamento" (90). Leitura determinística, sem IA; reaproveita o leitor de .xlsx/.csv do lote da NFS-e (agente/lote.ts).
+// Exportação e importação (comex.ts, 30/11/2026), colunas opcionais: `pais_codigo` (tabela do BACEN, ou a sigla ISO da
+// tabela curta) e `pais_nome` marcam o destinatário no exterior (cpf_cnpj_destinatario, cep, municipio_ibge e uf
+// vazios), com `id_estrangeiro`. Exportação (CFOP 7): `uf_embarque`, `local_embarque`, `local_despacho`. Importação
+// (CFOP 3): a DI ou DUImp da nota em `di_*` e, por item, `ii_base`, `ii_despesas_aduaneiras`, `ii_valor`, `ii_iof`,
+// `ipi_cst`, `ipi_base`, `ipi_aliquota`, `icms_base`, `icms_aliquota`, `adicao`, `sequencial_adicao`, `fabricante` e
+// `cst_pis_cofins` (98 ou 99).
 import { cnpjValido } from '../agente/documentos.js'
 import {
   decodificarTexto,
@@ -27,6 +33,7 @@ import {
   type Volume,
 } from './nfe-builder.js'
 import type { PedidoNfe } from './servico.js'
+import { PAISES_BACEN, type CstIpiEntrada, type DeclaracaoImportacao, type DestinatarioExterior, type ImportacaoDoItem } from './comex.js'
 import { FORMAS, lerNumero, modalidade, ratearFrete } from './campos.js'
 import { formaPadrao, LIMITE_NATUREZA } from './natureza.js'
 
@@ -49,6 +56,12 @@ export const COLUNAS_OPCIONAIS = [
   'modalidade_frete', 'transportador_cpf_cnpj', 'transportador_nome', 'transportador_ie', 'transportador_endereco',
   'transportador_municipio', 'transportador_uf', 'volumes_quantidade', 'volumes_especie', 'volumes_marca',
   'volumes_numeracao', 'peso_liquido', 'peso_bruto', 'natureza_operacao',
+  // Exportação e importação (comex.ts).
+  'id_estrangeiro', 'pais_codigo', 'pais_nome', 'uf_embarque', 'local_embarque', 'local_despacho', 'di_numero', 'di_duimp',
+  'di_data', 'di_local_desembaraco', 'di_uf_desembaraco', 'di_data_desembaraco', 'di_via_transporte', 'di_afrmm',
+  'di_intermedio', 'di_documento_adquirente', 'di_uf_terceiro', 'di_codigo_exportador', 'di_codigo_fabricante',
+  'cst_pis_cofins', 'ii_base', 'ii_despesas_aduaneiras', 'ii_valor', 'ii_iof', 'ipi_cst', 'ipi_base', 'ipi_aliquota',
+  'icms_base', 'icms_aliquota', 'adicao', 'sequencial_adicao', 'fabricante',
 ] as const
 type Coluna = (typeof COLUNAS_OBRIGATORIAS)[number] | (typeof COLUNAS_OPCIONAIS)[number]
 const TODAS: Coluna[] = [...COLUNAS_OBRIGATORIAS, ...COLUNAS_OPCIONAIS]
@@ -61,7 +74,18 @@ const CAMPOS_DA_NOTA = [
   'modalidade_frete', 'transportador_cpf_cnpj', 'transportador_nome', 'transportador_ie', 'transportador_endereco',
   'transportador_municipio', 'transportador_uf', 'volumes_quantidade', 'volumes_especie', 'volumes_marca',
   'volumes_numeracao', 'peso_liquido', 'peso_bruto', 'natureza_operacao',
+  'id_estrangeiro', 'pais_codigo', 'pais_nome', 'uf_embarque', 'local_embarque', 'local_despacho', 'di_numero', 'di_duimp',
+  'di_data', 'di_local_desembaraco', 'di_uf_desembaraco', 'di_data_desembaraco', 'di_via_transporte', 'di_afrmm',
+  'di_intermedio', 'di_documento_adquirente', 'di_uf_terceiro', 'di_codigo_exportador', 'di_codigo_fabricante',
 ] as const
+
+/** Data da célula (Date do .xlsx, "25/11/2026" ou "2026-11-25") em AAAA-MM-DD; o texto como veio se não reconhece. */
+function dataIso(celula: Celula | undefined): string {
+  if (celula instanceof Date) return Number.isNaN(celula.getTime()) ? '' : celula.toISOString().slice(0, 10)
+  const t = textoDaCelula(celula)
+  const br = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(t)
+  return br ? `${br[3]}-${br[2]}-${br[1]}` : t
+}
 
 export type NotaDaPlanilha = {
   cnpjEmitente: string
@@ -180,10 +204,25 @@ export function interpretarPlanilhaNfe(grade: Celula[][], opcoes: { contarCampos
     const n = (c: (typeof CAMPOS_DA_NOTA)[number]) => daNota.get(c)
     const t = (c: (typeof CAMPOS_DA_NOTA)[number]) => textoDaCelula(n(c))
 
-    const doc = lerDocumentoDaCelula(n('cpf_cnpj_destinatario'))
+    // Destinatário no exterior: país na linha; sem CPF/CNPJ, CEP, município nem UF (vão EXTERIOR/EX).
+    const paisEscrito = t('pais_codigo')
+    let exterior: DestinatarioExterior | null = null
+    if (paisEscrito || t('pais_nome')) {
+      const daTabela = /^[A-Za-z]{2}$/.test(paisEscrito) ? PAISES_BACEN[paisEscrito.toUpperCase()] : undefined
+      if (/^[A-Za-z]{2}$/.test(paisEscrito) && !daTabela) erros.push(`pais_codigo ${paisEscrito}: use o código do país na tabela do BACEN (ex.: 2496) e pais_nome`)
+      exterior = {
+        idEstrangeiro: t('id_estrangeiro') || null,
+        codigoPais: daTabela ? daTabela.codigo : soDigitos(paisEscrito),
+        nomePais: t('pais_nome') || daTabela?.nome || '',
+      }
+      if (t('cpf_cnpj_destinatario') || t('cep') || t('municipio_ibge') || t('uf')) {
+        erros.push('destinatário no exterior: deixe cpf_cnpj_destinatario, cep, municipio_ibge e uf vazios (vão EXTERIOR/EX)')
+      }
+    }
+    const doc = exterior ? { documento: '' } : lerDocumentoDaCelula(n('cpf_cnpj_destinatario'))
     if ('erro' in doc) erros.push(doc.erro === 'DOCUMENTO_AMBIGUO' ? 'CPF/CNPJ do destinatário ambíguo: escreva com a pontuação (ou como texto)' : 'CPF ou CNPJ do destinatário inválido')
     const documento = 'documento' in doc ? doc.documento : ''
-    const uf = t('uf').toUpperCase()
+    const uf = exterior ? 'SP' : t('uf').toUpperCase()
     if (!UFS.includes(uf as Uf)) erros.push(`UF "${t('uf')}" inválida`)
     const ie = t('ie_destinatario')
     const indicadorIE: '1' | '2' | '9' = /^isent[oa]$/i.test(ie) ? '2' : soDigitos(ie) ? '1' : '9'
@@ -239,6 +278,25 @@ export function interpretarPlanilhaNfe(grade: Celula[][], opcoes: { contarCampos
       if (quantidade === null) erros.push(`linha ${numero}: quantidade inválida (até 4 casas)`)
       if (valorUnitario === null) erros.push(`linha ${numero}: valor unitário inválido`)
       if (desconto === null) erros.push(`linha ${numero}: desconto inválido`)
+      // Importação: II, IPI, ICMS e a adição do item (a validação fiscal é a do builder, comex.ts).
+      const num = (c: Coluna, casas: number) => {
+        if (!tx(c)) return null
+        const x = lerNumero(v(c), casas)
+        if (x === null) erros.push(`linha ${numero}: ${c} inválido (${tx(c)})`)
+        return x
+      }
+      const temImportacao = (['ii_base', 'ii_valor', 'ipi_cst', 'icms_base', 'fabricante', 'adicao'] as Coluna[]).some((c) => tx(c))
+      const importacao: ImportacaoDoItem | null = temImportacao
+        ? {
+            adicao: num('adicao', 0),
+            sequencial: num('sequencial_adicao', 0),
+            fabricante: tx('fabricante') || null,
+            ii: { base: num('ii_base', 2) ?? NaN, despesasAduaneiras: num('ii_despesas_aduaneiras', 2) ?? 0, valor: num('ii_valor', 2) ?? NaN, iof: num('ii_iof', 2) ?? 0 },
+            ipi: { cst: soDigitos(tx('ipi_cst')).padStart(2, '0') as CstIpiEntrada, base: num('ipi_base', 2), aliquota: num('ipi_aliquota', 4) },
+            icms: tx('icms_base') || tx('icms_aliquota') ? { base: num('icms_base', 2) ?? NaN, aliquota: num('icms_aliquota', 4) ?? NaN } : null,
+          }
+        : null
+      const cstPisCofins = soDigitos(tx('cst_pis_cofins'))
       itens.push({
         codigo: tx('codigo_produto'),
         descricao: tx('descricao_produto'),
@@ -254,6 +312,8 @@ export function interpretarPlanilhaNfe(grade: Celula[][], opcoes: { contarCampos
         gtin: soDigitos(tx('gtin')) || null,
         desconto: desconto || null,
         informacoes: tx('informacoes_item') || null,
+        ...(cstPisCofins ? { cstPisCofins: cstPisCofins.padStart(2, '0') as Item['cstPisCofins'] } : {}),
+        ...(importacao ? { importacao } : {}),
       })
     }
     // Forma de pagamento: a da coluna; vazia, PIX na venda e "sem pagamento" (90) na nota sem venda (remessa etc.).
@@ -264,6 +324,33 @@ export function interpretarPlanilhaNfe(grade: Celula[][], opcoes: { contarCampos
     if (freteTotal) ratearFrete(itens, freteTotal)
     // O pagamento é o vNF calculado como o builder calcula (mesmo arredondamento).
     const vNF = calcularTotais(itens).nota
+    // Exportação: embarque. Importação: a DI ou DUImp da nota.
+    const exportacao = t('uf_embarque') || t('local_embarque')
+      ? { ufEmbarque: t('uf_embarque').toUpperCase(), localEmbarque: t('local_embarque'), localDespacho: t('local_despacho') || null }
+      : null
+    let importacao: { di: DeclaracaoImportacao } | null = null
+    if (t('di_numero')) {
+      const afrmm = t('di_afrmm') ? lerNumero(n('di_afrmm'), 2) : null
+      if (t('di_afrmm') && afrmm === null) erros.push('di_afrmm inválido')
+      const intermedio = soDigitos(t('di_intermedio')) || '1'
+      importacao = {
+        di: {
+          numero: t('di_numero'),
+          duimp: /^(sim|s|true|1|duimp)$/i.test(t('di_duimp')),
+          data: dataIso(n('di_data')),
+          localDesembaraco: t('di_local_desembaraco'),
+          ufDesembaraco: t('di_uf_desembaraco').toUpperCase(),
+          dataDesembaraco: dataIso(n('di_data_desembaraco')),
+          viaTransporte: soDigitos(t('di_via_transporte')),
+          afrmm,
+          intermedio: intermedio as DeclaracaoImportacao['intermedio'],
+          documentoAdquirente: t('di_documento_adquirente') || null,
+          ufTerceiro: t('di_uf_terceiro').toUpperCase() || null,
+          codigoExportador: t('di_codigo_exportador'),
+          codigoFabricante: t('di_codigo_fabricante') || null,
+        },
+      }
+    }
     const pedido: PedidoNfe = {
       destinatario: {
         documento,
@@ -281,6 +368,7 @@ export function interpretarPlanilhaNfe(grade: Celula[][], opcoes: { contarCampos
           cep: codigo(n('cep'), 8),
           fone: t('fone') || null,
         },
+        ...(exterior ? { exterior } : {}),
       },
       itens,
       modalidadeFrete: modalidadeInformada ?? (freteTotal ? '0' : '9'),
@@ -291,6 +379,8 @@ export function interpretarPlanilhaNfe(grade: Celula[][], opcoes: { contarCampos
       // Só a informada: sem a coluna, o pedido fica igual ao de antes (a chave da nota é o hash do conteúdo) e a natureza
       // sai do CFOP na criação (servico.ts) e no XML.
       ...(natureza ? { naturezaOperacao: natureza } : {}),
+      ...(exportacao ? { exportacao } : {}),
+      ...(importacao ? { importacao } : {}),
     }
     if (erros.length) {
       for (const m of erros) problemas.push({ linha: g.linhas[0].numero, nota: g.nota, mensagem: m })

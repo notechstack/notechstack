@@ -257,7 +257,12 @@ async function avulsa(ctx: Ctx, b: Record<string, unknown>, emitir: boolean): Pr
   return json(200, {
     resumo: {
       empresa: { razao_social: empresa.razao_social, cnpj: empresa.cnpj },
-      destinatario: { documento: d.documento, nome: d.nome, ie: d.inscricaoEstadual ?? null, municipio_ibge: d.endereco.codigoMunicipio, uf: d.endereco.uf },
+      // Exterior (comex.ts): o documento do estrangeiro e o país no lugar do CPF/CNPJ e do município (EXTERIOR/EX).
+      destinatario: d.exterior
+        ? { documento: d.exterior.idEstrangeiro ?? '', nome: d.nome, ie: null, municipio_ibge: '9999999', uf: 'EX', pais: `${d.exterior.nomePais} (${d.exterior.codigoPais})` }
+        : { documento: d.documento, nome: d.nome, ie: d.inscricaoEstadual ?? null, municipio_ibge: d.endereco.codigoMunicipio, uf: d.endereco.uf },
+      exportacao: pedido.exportacao ?? null,
+      importacao: pedido.importacao?.di ?? null,
       itens: pedido.itens.map((i) => ({
         codigo: i.codigo, descricao: i.descricao, ncm: i.ncm, cfop: i.cfop, csosn: i.csosn, quantidade: i.quantidade, unidade: i.unidade,
         total: reais(Math.round(i.quantidade * i.valorUnitario * 100)), desconto: i.desconto ? reais(Math.round(i.desconto * 100)) : null,

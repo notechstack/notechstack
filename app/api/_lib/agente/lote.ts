@@ -10,7 +10,17 @@ import { readSheet } from 'read-excel-file/universal'
 import type { Db, Queryable } from '../db.js'
 import { lerEnderecoEscrito, registrarSemEndereco } from '../endereco-tomador.js'
 import { createOrGetInvoice } from '../invoices.js'
-import { motivoDoLocal, PROBLEMAS_DE_LOCAL, problemaDoLocal, resolverMunicipio } from '../local-prestacao.js'
+import { CODIGOS_COM_EVENTO, issNoLocalDaPrestacao, motivoDoLocal, PROBLEMAS_DE_LOCAL, problemaDoLocal, resolverMunicipio } from '../local-prestacao.js'
+import { parseNbs } from '../dps-builder.js'
+import {
+  lerExportacao,
+  lerTomadorExterior,
+  motivoDaExportacao,
+  problemaDaExportacao,
+  type Exportacao,
+  type TomadorExterior,
+} from '../exportacao-servico.js'
+import { resolverRtc } from '../rtc/resolver.js'
 import { exigeObra, lerObra, type Obra } from '../obra.js'
 import { ehLocacao, lerLocacao, locacaoLigada, type Locacao } from '../locacao.js'
 import { logEvent } from '../log.js'
@@ -75,6 +85,12 @@ const MAX_XLSX_DESCOMPACTADO = 60 * 1024 * 1024
 // `imovel_*` e `bem_*` (26/11/2026), opcionais: os dados da locação (locacao.ts), obrigatórios nas linhas com código
 // 99.03.01 (imóvel: cidade, CEP, rua, número, residencial sim/não; ou o CIB) e 99.04.01 (bem: NCM, descrição,
 // quantidade) e ignorados nas demais.
+// Exportação de serviço (Omni, 30/11/2026; exportacao-servico.ts), opcionais: `nif_tomador` (ou `motivo_sem_nif`: 1
+// dispensado, 2 não exigência) e `pais_tomador` (ISO, ex.: US) marcam o tomador do exterior, com `cpf_cnpj_tomador`
+// vazio. O endereço dele usa `tomador_logradouro`, `tomador_numero`, `tomador_complemento` e `tomador_bairro`, mais
+// `tomador_codigo_postal`, `tomador_cidade` e `tomador_estado`. A linha vira nota de exportação com `exportacao_modo`
+// (1 a 5), `exportacao_moeda` (USD, EUR... ou o código do BACEN), `exportacao_valor_moeda`, `exportacao_vinculo` (0 a 6,
+// vazio = sem vínculo), `exportacao_pais_prestacao` (vazio = prestado no Brasil) e `nbs` (vazio = a NBS do código).
 export const CAMPOS = [
   'cnpj_prestador',
   'cpf_cnpj_tomador',
@@ -113,6 +129,18 @@ export const CAMPOS = [
   'bem_ncm',
   'bem_descricao',
   'bem_quantidade',
+  'nif_tomador',
+  'motivo_sem_nif',
+  'pais_tomador',
+  'tomador_codigo_postal',
+  'tomador_cidade',
+  'tomador_estado',
+  'exportacao_modo',
+  'exportacao_moeda',
+  'exportacao_valor_moeda',
+  'exportacao_vinculo',
+  'exportacao_pais_prestacao',
+  'nbs',
 ] as const
 export type Campo = (typeof CAMPOS)[number]
 
@@ -140,6 +168,16 @@ export const CODIGOS_DE_PROBLEMA = [
   'LOCACAO_SEM_DADOS',
   'LOCACAO_INVALIDA',
   'LOCACAO_COM_ISS',
+  'EXTERIOR_COM_DOCUMENTO',
+  'EXTERIOR_INVALIDO',
+  'EXPORTACAO_INVALIDA',
+  'EXPORTACAO_COM_RETENCAO',
+  'EXPORTACAO_SEM_NBS',
+  'EXPORTACAO_ISS_NO_LOCAL',
+  'EXPORTACAO_LOCAL_E_PAIS',
+  'EXPORTACAO_OBRA',
+  'EXPORTACAO_EVENTO',
+  'EXPORTACAO_LOCACAO',
   ...PROBLEMAS_DE_LOCAL,
   ...PROBLEMAS_DE_RETENCAO,
 ] as const
@@ -464,6 +502,7 @@ export function textoDasColunas(p: { desconhecidas: string[]; faltando: Campo[];
         ]),
       ],
       'Nas notas de construção civil, também obra_cep, obra_logradouro, obra_numero, obra_complemento (opcional) e obra_bairro, ou obra_cno.',
+      'Nas notas de exportação de serviço (cliente no exterior), cpf_cnpj_tomador vazio e nif_tomador (ou motivo_sem_nif), pais_tomador, tomador_codigo_postal, tomador_cidade, tomador_estado, tomador_logradouro, tomador_numero, tomador_bairro, exportacao_modo, exportacao_moeda e, se quiser, exportacao_valor_moeda, exportacao_vinculo, exportacao_pais_prestacao e nbs.',
       'Nas notas de locação (99.03.01 e 99.04.01), também imovel_cep, imovel_logradouro, imovel_numero, imovel_residencial (sim ou não) e, se quiser, imovel_complemento, imovel_bairro, imovel_cidade, imovel_inscricao, imovel_cib, imovel_copropriedade, imovel_valor_total e imovel_vencimento; ou bem_ncm, bem_descricao e bem_quantidade.',
     ],
     acao: `Modelo para baixar: ${MODELO_DA_PLANILHA}`,
@@ -616,9 +655,33 @@ export function validarLinhas(linhas: LinhaLida[], ctx: ContextoDoLote): ItemDoL
     const nome = textoDaCelula(celulas.nome_tomador).slice(0, 150).trim()
     // Sem tomador: documento vazio e a marca no nome. Documento vazio sem a marca é falta de dado, não nota sem tomador.
     const documentoEscrito = textoDaCelula(celulas.cpf_cnpj_tomador)
-    const semTomador = !documentoEscrito && marcaSemTomador(nome)
+    // Tomador do exterior (exportação de serviço): NIF, motivo sem NIF ou país na linha.
+    const exteriorEscrito = (['nif_tomador', 'motivo_sem_nif', 'pais_tomador'] as const).some((c) => textoDaCelula(celulas[c]))
+    const semTomador = !exteriorEscrito && !documentoEscrito && marcaSemTomador(nome)
     let documento = ''
-    if (!semTomador) {
+    let exterior: TomadorExterior | null = null
+    if (exteriorEscrito) {
+      if (documentoEscrito) return falha('EXTERIOR_COM_DOCUMENTO', empresa.id)
+      if (!nome) return falha('NOME_FALTANDO', empresa.id)
+      const celulaExt = (c: Campo) => textoDaCelula(celulas[c]) || undefined
+      const lidoExt = lerTomadorExterior({
+        nif: celulaExt('nif_tomador'),
+        motivo_sem_nif: celulaExt('nif_tomador') ? undefined : celulaExt('motivo_sem_nif'),
+        nome,
+        endereco_exterior: {
+          pais: celulaExt('pais_tomador'),
+          codigo_postal: celulaExt('tomador_codigo_postal'),
+          cidade: celulaExt('tomador_cidade'),
+          estado: celulaExt('tomador_estado'),
+          logradouro: celulaExt('tomador_logradouro'),
+          numero: celulaExt('tomador_numero'),
+          complemento: celulaExt('tomador_complemento'),
+          bairro: celulaExt('tomador_bairro'),
+        },
+      })
+      if (!lidoExt.ok) return falha('EXTERIOR_INVALIDO', empresa.id)
+      exterior = lidoExt.valor
+    } else if (!semTomador) {
       if (!documentoEscrito) return falha('DOCUMENTO_FALTANDO', empresa.id)
       const lidoDocumento = lerDocumentoDaCelula(celulas.cpf_cnpj_tomador)
       if ('erro' in lidoDocumento) return falha(lidoDocumento.erro, empresa.id)
@@ -638,10 +701,12 @@ export function validarLinhas(linhas: LinhaLida[], ctx: ContextoDoLote): ItemDoL
     if (descricaoEscrita.length > 2000) return falha('DESCRICAO_LONGA', empresa.id)
     const pedidoDeRetencao = lerRetencaoDaLinha(celulas)
     if (pedidoDeRetencao === 'ISS_RETIDO_INVALIDO') return falha('ISS_RETIDO_INVALIDO', empresa.id)
-    const tomadorTipo = semTomador ? null : documento.length === 14 ? 'cnpj' : 'cpf'
+    // Exportação: sem retenção (E0580); o padrão da empresa não vale.
+    if (exterior && (pedidoDeRetencao.iss || pedidoDeRetencao.inss)) return falha('EXPORTACAO_COM_RETENCAO', empresa.id)
+    const tomadorTipo = semTomador || exterior ? null : documento.length === 14 ? 'cnpj' : 'cpf'
     const resolvida = resolverRetencao({
-      padrao: empresa.retencao ?? SEM_RETENCAO_PADRAO,
-      pedido: pedidoDeRetencao,
+      padrao: exterior ? SEM_RETENCAO_PADRAO : (empresa.retencao ?? SEM_RETENCAO_PADRAO),
+      pedido: exterior ? undefined : pedidoDeRetencao,
       valor,
       regime: empresa.regime ?? null,
       tomadorTipo,
@@ -655,7 +720,7 @@ export function validarLinhas(linhas: LinhaLida[], ctx: ContextoDoLote): ItemDoL
     const codigoDaLinha = codigoEscrito ? lerCodigoServico(typeof celulas.codigo_servico === 'number' ? celulas.codigo_servico : codigoEscrito) : null
     if (codigoEscrito && !codigoDaLinha) return falha('CODIGO_SERVICO_INVALIDO', empresa.id)
     if (codigoDaLinha && ctx.codigosDaLista && !ctx.codigosDaLista.has(codigoDaLinha)) return falha('CODIGO_SERVICO_FORA_DA_LISTA', empresa.id)
-    const modelo = semTomador ? undefined : ctx.modelos.get(`${empresa.id}:${documento}`)
+    const modelo = semTomador || exterior ? undefined : ctx.modelos.get(`${empresa.id}:${documento}`)
     const codigo = codigoDaLinha ?? modelo?.codigo ?? empresa.codigo_servico_nacional ?? ''
     if (semTomador && ehLocacao(codigo)) return falha('LOCACAO_EXIGE_TOMADOR', empresa.id)
     if (!resolvida.ok && !ehLocacao(codigo)) return falha(resolvida.problema, empresa.id)
@@ -737,22 +802,68 @@ export function validarLinhas(linhas: LinhaLida[], ctx: ContextoDoLote): ItemDoL
       if (!lida.ok) return falha(lida.faltando.length ? 'LOCACAO_SEM_DADOS' : 'LOCACAO_INVALIDA', empresa.id)
       locacao = lida.locacao
     }
-    const servico = { codigo, descricao: descricaoEscrita || modelo?.descricao || DESCRICAO_PADRAO, municipio_prestacao_ibge: municipioPrestacao, obra, locacao }
+    // Exportação de serviço: os dados de comércio exterior, a NBS (E0318) e as combinações que a Sefin recusa.
+    let exportacao: Exportacao | null = null
+    let nbs: string | null = null
+    if (exterior) {
+      const celulaExp = (c: Campo) => textoDaCelula(celulas[c]) || undefined
+      const valorMoedaEscrito = celulaExp('exportacao_valor_moeda')
+      const lida = lerExportacao({
+        modo_prestacao: celulaExp('exportacao_modo'),
+        moeda: celulaExp('exportacao_moeda'),
+        valor_moeda: valorMoedaEscrito ? (lerValor(celulas.exportacao_valor_moeda ?? null, { pontoEhMilhar }) ?? 'invalido') : undefined,
+        vinculo: celulaExp('exportacao_vinculo'),
+        pais_prestacao: celulaExp('exportacao_pais_prestacao'),
+      })
+      if (!lida.ok || !lida.valor) return falha('EXPORTACAO_INVALIDA', empresa.id)
+      exportacao = lida.valor
+      const problema = problemaDaExportacao({
+        issNoLocal: issNoLocalDaPrestacao(codigo),
+        exigeObra: exigeObra(codigo),
+        exigeEvento: CODIGOS_COM_EVENTO.has(codigo),
+        locacao: ehLocacao(codigo),
+        municipioPrestacao,
+        paisPrestacao: exportacao.pais_prestacao,
+      })
+      if (problema) return falha(`EXPORTACAO_${problema}`, empresa.id)
+      try {
+        nbs = parseNbs(celulaExp('nbs') ?? null)
+      } catch {
+        return falha('EXPORTACAO_SEM_NBS', empresa.id)
+      }
+      // Sem a NBS na linha, vale a da tabela pelo código (a padrão da empresa não está no contexto do lote).
+      if (!nbs && !resolverRtc(codigo, { nbs: null, cIndOp: null, cClassTrib: null }).nbs) return falha('EXPORTACAO_SEM_NBS', empresa.id)
+    }
+    const servico = {
+      codigo,
+      descricao: descricaoEscrita || modelo?.descricao || DESCRICAO_PADRAO,
+      municipio_prestacao_ibge: municipioPrestacao,
+      obra,
+      locacao,
+      ...(exportacao ? { exportacao } : {}),
+    }
     // Endereço do tomador escrito na planilha: prevalece sobre o da Receita (que entra depois, em `completarEnderecos`).
-    const enderecoEscrito = lerEnderecoEscrito({
-      cep: celulas.tomador_cep,
-      logradouro: celulas.tomador_logradouro,
-      numero: celulas.tomador_numero,
-      complemento: celulas.tomador_complemento,
-      bairro: celulas.tomador_bairro,
-      municipio: celulas.tomador_municipio_ibge,
-    })
+    // No tomador do exterior, rua, número e bairro já foram para o endereço no exterior: o nacional fica de fora.
+    const enderecoEscrito = exterior
+      ? textoDaCelula(celulas.tomador_cep) || textoDaCelula(celulas.tomador_municipio_ibge)
+        ? ({ ok: false } as const)
+        : ({ ok: true, endereco: null } as const)
+      : lerEnderecoEscrito({
+          cep: celulas.tomador_cep,
+          logradouro: celulas.tomador_logradouro,
+          numero: celulas.tomador_numero,
+          complemento: celulas.tomador_complemento,
+          bairro: celulas.tomador_bairro,
+          municipio: celulas.tomador_municipio_ibge,
+        })
     if (semTomador && (!enderecoEscrito.ok || enderecoEscrito.endereco)) return falha('ENDERECO_SEM_TOMADOR', empresa.id)
     if (!enderecoEscrito.ok) return falha('ENDERECO_TOMADOR_INVALIDO', empresa.id)
-    const payload = payloadDaNota(semTomador ? null : { documento, nome, email: email ?? modelo?.email ?? null }, servico, valor, {
-      retencao: retencaoDaNota,
+    const base = payloadDaNota(semTomador ? null : { documento, nome, email: email ?? modelo?.email ?? null, exterior }, servico, valor, {
+      retencao: exterior ? null : retencaoDaNota,
       endereco: enderecoEscrito.endereco,
     })
+    // A NBS da linha só entra na exportação (as outras linhas saem como antes).
+    const payload: Record<string, unknown> = nbs ? { ...base, servico: { ...base.servico, nbs } } : base
     const pronta = (problema: string | null, igualA?: number): ItemDoLote => ({
       linha,
       tenantId: empresa.id,
@@ -765,7 +876,8 @@ export function validarLinhas(linhas: LinhaLida[], ctx: ContextoDoLote): ItemDoL
     const bloqueio = ctx.bloqueios.get(empresa.id)
     // Sem tomador não há "mesmo tomador": a checagem de repetida e de já emitida no mês não vale.
     if (semTomador) return pronta(bloqueio ?? null)
-    const chave = chaveDaNota(empresa.id, documento, centavosDe(valor), codigo)
+    // Tomador do exterior: a chave usa o NIF (ou o nome, sem NIF); não há nota do mês com essa chave no banco.
+    const chave = chaveDaNota(empresa.id, exterior ? `ext:${exterior.nif ?? exterior.nome}` : documento, centavosDe(valor), codigo)
     const anterior = primeiraLinha.get(chave)
     if (anterior === undefined) primeiraLinha.set(chave, linha)
 
@@ -910,6 +1022,26 @@ export function motivoDoProblema(codigo: string, d: { empresa?: string | null; i
       return 'dados da locação inválidos: confira imovel_cidade (cidade com UF), imovel_cep (8 dígitos), imovel_copropriedade (até 100) com imovel_valor_total, imovel_vencimento (data), bem_ncm (8 dígitos) e bem_quantidade (1 a 999)'
     case 'LOCACAO_COM_ISS':
       return 'locação não tem ISS (não incidência): deixe iss_retido vazio ou "não"'
+    case 'EXTERIOR_COM_DOCUMENTO':
+      return 'tomador do exterior não tem CPF/CNPJ: com nif_tomador, motivo_sem_nif ou pais_tomador, deixe cpf_cnpj_tomador vazio'
+    case 'EXTERIOR_INVALIDO':
+      return 'tomador do exterior incompleto: preencha nif_tomador (ou motivo_sem_nif 1 dispensado ou 2 não exigência), pais_tomador (ISO, como US), tomador_codigo_postal, tomador_cidade, tomador_estado, tomador_logradouro, tomador_numero e tomador_bairro'
+    case 'EXPORTACAO_INVALIDA':
+      return 'dados da exportação inválidos: exportacao_modo (1 a 5), exportacao_moeda (USD, EUR... ou o código do BACEN), exportacao_valor_moeda (decimal), exportacao_vinculo (0 a 6) e exportacao_pais_prestacao (ISO, diferente de BR)'
+    case 'EXPORTACAO_COM_RETENCAO':
+      return 'nota de exportação não tem retenção: deixe iss_retido e inss_retido vazios ou "não"'
+    case 'EXPORTACAO_SEM_NBS':
+      return 'nota de exportação exige a NBS do serviço (E0318): preencha a coluna nbs, como 1.1502.10.00'
+    case 'EXPORTACAO_ISS_NO_LOCAL':
+      return motivoDaExportacao('ISS_NO_LOCAL')
+    case 'EXPORTACAO_LOCAL_E_PAIS':
+      return motivoDaExportacao('LOCAL_E_PAIS')
+    case 'EXPORTACAO_OBRA':
+      return motivoDaExportacao('OBRA')
+    case 'EXPORTACAO_EVENTO':
+      return motivoDaExportacao('EVENTO')
+    case 'EXPORTACAO_LOCACAO':
+      return motivoDaExportacao('LOCACAO')
     case 'OBRA_INVALIDA':
       return 'dados da obra incompletos ou inválidos: o endereço precisa de obra_cep (8 dígitos), obra_logradouro, obra_numero e obra_bairro; o obra_cno, de 12 dígitos'
     case 'LOCAL_EXIGE_EVENTO':

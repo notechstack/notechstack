@@ -37,6 +37,9 @@ import { motivoDaRetencao, resolverRetencao, SEM_RETENCAO_PADRAO, type EnderecoD
 import { parseNewInvoice, type InvoicePayload } from './validation.js'
 import { exigeObra, MOTIVO_SEM_OBRA, problemaDaObra } from './obra.js'
 import { problemaDoCodigoSemTomador } from './tomador-nao-informado.js'
+import { motivoDaExportacao, problemaDaExportacao } from './exportacao-servico.js'
+import { CODIGOS_COM_EVENTO, issNoLocalDaPrestacao } from './local-prestacao.js'
+import { nbsExiste, resolverRtc } from './rtc/resolver.js'
 import { ehLocacao, lerLocacao, locacaoLigada, MENSAGEM_LOCACAO_DESLIGADA, MOTIVO_LOCACAO_DESLIGADA, motivoSemDados, type Locacao } from './locacao.js'
 
 export type Recurso = 'nfse' | 'nfe' | 'empresas' | 'sandbox'
@@ -320,6 +323,36 @@ async function prepararNfse(
     }
   }
 
+  // Exportação de serviço (exportacao-servico.ts): sem retenção (E0580), NBS obrigatória (E0318) e as combinações de
+  // código e local que a Sefin recusa (E0529), conferidas aqui para a nota não ir à fila e voltar recusada.
+  const exportacao = pedido.servico.exportacao ?? null
+  if (exportacao) {
+    const r = pedido.retencao
+    if (r && (r.iss === true || r.inss === true || r.irrfTexto || r.csrfTexto)) {
+      return { ok: false, resposta: errorResponse('VALIDATION_FAILED', 'nota de exportação de serviço não tem retenção: retire retencao', { campo: 'retencao', motivo: 'EXPORTACAO_SEM_RETENCAO' }) }
+    }
+    const problema = problemaDaExportacao({
+      issNoLocal: issNoLocalDaPrestacao(codigo),
+      exigeObra: exigeObra(codigo),
+      exigeEvento: CODIGOS_COM_EVENTO.has(codigo),
+      locacao: ehLocacao(codigo),
+      municipioPrestacao: pedido.servico.municipio_prestacao_ibge ?? null,
+      paisPrestacao: exportacao.pais_prestacao,
+    })
+    if (problema) {
+      return { ok: false, resposta: errorResponse('VALIDATION_FAILED', `servico.exportacao: ${motivoDaExportacao(problema)}`, { campo: 'servico.exportacao', motivo: `EXPORTACAO_${problema}` }) }
+    }
+    if (!pedido.servico.nbs && !resolverRtc(codigo, { nbs: null, cIndOp: null, cClassTrib: null }).nbs) {
+      const { rows } = await ctx.db.query<{ nbs: string | null }>('select nbs_padrao as nbs from nofiscal.fiscal_tenants where id = $1', [empresa.id])
+      if (!rows[0]?.nbs || !nbsExiste(rows[0].nbs)) {
+        return {
+          ok: false,
+          resposta: errorResponse('VALIDATION_FAILED', 'nota de exportação exige a NBS (E0318): informe servico.nbs (ex.: 1.1502.10.00)', { campo: 'servico.nbs', motivo: 'EXPORTACAO_SEM_NBS' }),
+        }
+      }
+    }
+  }
+
   // Locação (99.03.01, 99.04.01): enquanto a Sefin não aceita em produção, a flag fica desligada; o ISS não incide.
   let locacao: Locacao | null = null
   if (ehLocacao(codigo)) {
@@ -339,11 +372,16 @@ async function prepararNfse(
 
   const resolvida = resolverRetencao({
     // O ISS retido do padrão da empresa não vale na locação (E0580).
-    padrao: locacao ? { ...(empresa.retencao ?? SEM_RETENCAO_PADRAO), retem_iss: false, aliquota_iss: null } : (empresa.retencao ?? SEM_RETENCAO_PADRAO),
-    pedido: pedido.retencao,
+    // Exportação: o padrão de retenção da empresa não vale (E0580); a retenção pedida já foi recusada acima.
+    padrao: exportacao
+      ? SEM_RETENCAO_PADRAO
+      : locacao
+        ? { ...(empresa.retencao ?? SEM_RETENCAO_PADRAO), retem_iss: false, aliquota_iss: null }
+        : (empresa.retencao ?? SEM_RETENCAO_PADRAO),
+    pedido: exportacao ? undefined : pedido.retencao,
     valor: pedido.valor,
     regime: empresa.regime ?? null,
-    tomadorTipo: pedido.tomador ? tipoDoDocumento(pedido.tomador.documento) : null,
+    tomadorTipo: pedido.tomador && !pedido.tomador.exterior ? tipoDoDocumento(pedido.tomador.documento) : null,
   })
   if (!resolvida.ok) {
     return {
@@ -370,7 +408,8 @@ async function prepararNfse(
     }
   }
   // Endereço do tomador: o informado em `tomador.endereco`, senão o da Receita (CNPJ). Sem ele, só o ISS retido trava.
-  const achado = pedido.tomador
+  // Tomador do exterior: o endereço é o informado (endereco_exterior), sem Receita.
+  const achado = pedido.tomador && !pedido.tomador.exterior
     ? await resolverEnderecoDoTomador({ documento: pedido.tomador.documento, informado: pedido.tomador.endereco ?? null, consulta: ctx.deps.enderecos })
     : { endereco: null, consultaFalhou: false }
   const endereco: EnderecoNacional | null = achado.endereco
@@ -400,6 +439,7 @@ async function prepararNfse(
       municipio_prestacao_ibge: municipio_prestacao_ibge ?? null,
       obra: exigeObra(codigo) ? (pedido.servico.obra ?? null) : null,
       locacao,
+      exportacao,
     },
     pedido.valor,
     { retencao: resolvida.retencao, endereco, informacoes_complementares: pedido.informacoes_complementares ?? null },

@@ -80,7 +80,7 @@ export function lerNfeProc(xml: string) {
     totais: {
       vBC: t(tot, 'vBC'), vICMS: t(tot, 'vICMS'), vBCST: t(tot, 'vBCST'), vST: t(tot, 'vST'), vProd: t(tot, 'vProd'),
       vFrete: t(tot, 'vFrete'), vSeg: t(tot, 'vSeg'), vDesc: t(tot, 'vDesc'), vOutro: t(tot, 'vOutro'), vIPI: t(tot, 'vIPI'),
-      vNF: t(tot, 'vNF'), vTotTrib: t(tot, 'vTotTrib'),
+      vNF: t(tot, 'vNF'), vTotTrib: t(tot, 'vTotTrib'), vII: t(tot, 'vII'),
     },
     modFrete: t(filho(inf, 'transp'), 'modFrete'),
     transportador: (() => {
@@ -341,8 +341,11 @@ function blocoImposto(p: Pintor, d: DanfeDados, top: number): number {
     ['Valor do frete', x.vFrete], ['Valor do seguro', x.vSeg], ['Desconto', x.vDesc],
     ['Outras despesas', x.vOutro], ['Valor total do IPI', x.vIPI], ['Valor total da nota', x.vNF],
   ]
+  // Importação (comex.ts): o valor do Imposto de Importação entra na primeira linha; nas outras notas, nada muda.
+  if (Number(x.vII) > 0) linha1.splice(4, 0, ['V. imp. importação', x.vII])
+  const w1 = W / linha1.length
   const w = W / 6
-  linha1.forEach(([r, v], i) => p.campo(r, dinheiro(v), L + i * w, top, w, 18, 'dir'))
+  linha1.forEach(([r, v], i) => p.campo(r, dinheiro(v), L + i * w1, top, w1, 18, 'dir'))
   top += 18
   linha2.forEach(([r, v], i) => p.campo(r, dinheiro(v), L + i * w, top, w, 18, 'dir', i === 5 ? 8.5 : 7.5))
   top += 18 + 3

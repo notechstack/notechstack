@@ -1,6 +1,7 @@
 // Notas vistas pelo agente: o número que a pessoa lê e o que vai no payload do motor
 // (Landing, lote B - conversa: número exibido e payload gravado).
 import { parseNfseXml } from '../nfse-xml.js'
+import { exportacaoNoPayload, tomadorExteriorNoPayload, type Exportacao, type TomadorExterior } from '../exportacao-servico.js'
 import { locacaoNoPayload, type Locacao } from '../locacao.js'
 import { obraNoPayload, type Obra } from '../obra.js'
 import type { EnderecoNacional, Retencao } from '../retencao.js'
@@ -19,7 +20,8 @@ export function numeroDaNota(nota: { xml_nfse: string | null; dps_numero: string
   return nota.dps_numero === null ? '?' : String(nota.dps_numero)
 }
 
-export type TomadorDoPedido = { documento: string; nome: string; email: string | null }
+/** `exterior`: tomador do exterior (exportacao-servico.ts), com NIF ou motivo sem NIF; aí `documento` não é usado. */
+export type TomadorDoPedido = { documento: string; nome: string; email: string | null; exterior?: TomadorExterior | null }
 /**
  * `municipio_prestacao_ibge`: local da prestação (local-prestacao.ts); ausente ou `null` = município da empresa.
  * `obra`: CNO ou endereço da obra (obra.ts), obrigatório nos códigos de construção civil (E0370).
@@ -31,6 +33,8 @@ export type ServicoDoPedido = {
   obra?: Obra | null
   /** Imóvel ou bens móveis (locacao.ts), nos códigos de locação 99.03.01 e 99.04.01. */
   locacao?: Locacao | null
+  /** Exportação de serviço (exportacao-servico.ts): `servico.exportacao` do payload. */
+  exportacao?: Exportacao | null
 }
 
 /**
@@ -46,7 +50,9 @@ export function payloadDaNota(
 ) {
   const retencao = extra.retencao && (extra.retencao.iss || extra.retencao.inss) ? extra.retencao : null
   return {
-    ...(tomador
+    ...(tomador?.exterior
+      ? { tomador: tomadorExteriorNoPayload(tomador.exterior, tomador.email) }
+      : tomador
       ? {
           tomador: {
             [tipoDoDocumento(tomador.documento)]: tomador.documento,
@@ -62,6 +68,7 @@ export function payloadDaNota(
       ...(servico.municipio_prestacao_ibge ? { municipio_prestacao_ibge: servico.municipio_prestacao_ibge } : {}),
       ...(servico.obra ? { obra: obraNoPayload(servico.obra) } : {}),
       ...(servico.locacao ? { locacao: locacaoNoPayload(servico.locacao) } : {}),
+      ...(servico.exportacao ? { exportacao: exportacaoNoPayload(servico.exportacao) } : {}),
     },
     valor,
     ...(retencao ? { retencao } : {}),
