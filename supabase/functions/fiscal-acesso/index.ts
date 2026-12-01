@@ -21,6 +21,7 @@ async function rpc(nome: string, args: Record<string, unknown>): Promise<unknown
   return data;
 }
 
+// OTP de uso imediato para abrir a sessão; nunca vai por e-mail.
 async function gerarCodigo(email: string): Promise<string> {
   const { data, error } = await admin.auth.admin.generateLink({ type: "magiclink", email });
   const otp = data?.properties?.email_otp;
@@ -47,20 +48,17 @@ Deno.serve((req: Request) =>
       if (!apiKey) falha("resend_ausente");
       return await enviarResend({ apiUrl: urlResend(env), apiKey, remetente: env("FISCAL_EMAIL_FROM") || REMETENTE_PADRAO, para, email });
     },
-    registrarCodigo: async (chaveEmail, codigoHash) => {
-      await rpc("fiscal_acesso_registrar_codigo", { p_chave_email: chaveEmail, p_codigo_hash: codigoHash });
+    novoCodigo: async (chaveEmail, codigoHash) => {
+      await rpc("fiscal_acesso_novo_codigo", { p_chave_email: chaveEmail, p_codigo_hash: codigoHash });
     },
-    conferir: async (chaveEmail, codigoHash, validadeS) =>
-      (await rpc("fiscal_acesso_conferir", { p_chave_email: chaveEmail, p_codigo_hash: codigoHash, p_validade_s: validadeS })) as {
+    usarCodigo: async (chaveEmail, codigoHash, validadeS) =>
+      (await rpc("fiscal_acesso_usar_codigo", { p_chave_email: chaveEmail, p_codigo_hash: codigoHash, p_validade_s: validadeS })) as {
         status: "correto" | "incorreto" | "esgotou" | "esgotado" | "vencido";
+        id?: number;
         restantes?: number;
       },
-    consumir: async (chaveEmail) => {
-      await rpc("fiscal_acesso_consumir", { p_chave_email: chaveEmail });
-    },
-    // Um generateLink novo troca o token guardado pelo GoTrue; o código novo não sai daqui.
-    descartarCodigo: async (email) => {
-      await gerarCodigo(email);
+    devolverCodigo: async (id) => {
+      await rpc("fiscal_acesso_devolver_codigo", { p_id: id });
     },
     verificarNoGoTrue: (email, codigo) =>
       verificarGoTrue({ authUrl: `${SUPABASE_URL}/auth/v1`, apikey: env("SUPABASE_ANON_KEY"), email, codigo }),

@@ -96,6 +96,7 @@ export const PADRAO = {
     mem.tentativas[c.email] = n + 1;
     return n + 1 >= 5 ? erro(422, 'CODIGO_ESGOTADO') : erro(422, 'CODIGO_INCORRETO', { tentativas_restantes: 5 - (n + 1) });
   },
+  'auth:logout': () => r(204, undefined),
   'auth:refresh': () => r(200, { access_token: 'at-2', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'rt-2' }),
   'GET assinatura-fiscal': () => r(200, { ok: true, venda_aberta: true, public_key: 'pk_test_abc', aceite_texto: ACEITE, planos: { inicial: { valor_centavos: 4900 }, pro: { valor_centavos: 12900 } } }),
   'pagarme:tokens': () => r(200, { id: 'token_abc123', type: 'card' }),
@@ -138,6 +139,7 @@ function rota(url, metodo, corpo) {
   const caminho = u.pathname;
   if (u.origin === new URL(CONFIG.supabaseUrl).origin) {
     if (caminho === '/auth/v1/token' && u.searchParams.get('grant_type') === 'refresh_token') return 'auth:refresh';
+    if (caminho === '/auth/v1/logout') return 'auth:logout';
     const f = /^\/functions\/v1\/([\w-]+)$/.exec(caminho);
     if (f) {
       if (f[1] === 'assinatura-fiscal') return metodo + ' assinatura-fiscal';

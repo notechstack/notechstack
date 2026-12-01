@@ -125,6 +125,30 @@ test('gestão da assinatura', async () => {
   assert.equal(q.texto('fa-aviso'), 'Assinatura cancelada. Nada foi cobrado.');
 });
 
+// Várias máquinas na mesma conta (01/12/2026): sair encerra só a sessão deste navegador.
+test('sair encerra só esta sessão (logout scope=local)', async () => {
+  const p = await comSessao();
+  await p.clicar('fa-sair');
+  const [saida] = p.rede.de('auth:logout');
+  assert.ok(saida, 'chama o /logout do GoTrue');
+  assert.equal(new URL(saida.url).searchParams.get('scope'), 'local', 'só esta sessão, nunca global');
+  assert.equal(saida.metodo, 'POST');
+  assert.equal(saida.headers.authorization, 'Bearer at-0', 'com o token deste navegador');
+  assert.equal(p.window.localStorage.getItem('nofiscal.sessao'), null, 'sai da conta');
+  assert.ok(p.visivel('fa-login'));
+});
+
+test('renovação com falha passageira do GoTrue não desloga; refresh recusado desloga', async () => {
+  const vencida = { access_token: 'at-0', refresh_token: 'rt-0', expires_at: Math.floor(Date.now() / 1000) - 10 };
+  for (const [status, fica] of [[503, true], [429, true], [400, false]]) {
+    const rede = superficie({ 'auth:refresh': r(status, { error: 'x' }) });
+    const p = await abrir('/agentes/fiscal/conta/', { rede, local: { 'nofiscal.sessao': vencida } });
+    assert.ok(rede.de('auth:refresh').length >= 1, `tentou renovar (${status})`);
+    const guardada = p.window.localStorage.getItem('nofiscal.sessao');
+    assert.equal(guardada !== null, fica, `refresh ${status}: sessão ${fica ? 'fica' : 'sai'}`);
+  }
+});
+
 test('apagar pede confirmação', async () => {
   const p = await comSessao();
   await p.clicar('fa-apagar');

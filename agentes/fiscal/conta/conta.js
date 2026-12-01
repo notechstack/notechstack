@@ -1763,7 +1763,7 @@
   $('fa-apagar-sim').addEventListener('click', apagar);
   /* Outra conta pode entrar em seguida: as notas da anterior saem da tela. */
   function esquecerRelatorio() { ec.relCarregado = false; rel.invalidar(); }
-  $('fa-sair').addEventListener('click', function () { nf.sessao.limpar(); st.estado = null; esquecerRelatorio(); telaLogin(); });
+  $('fa-sair').addEventListener('click', function () { nf.sessao.sair(); st.estado = null; esquecerRelatorio(); telaLogin(); });
   window.addEventListener('nofiscal:sessao-vencida', function () { esquecerRelatorio(); telaLogin('Sua sessão venceu. Entre de novo com o código no e-mail.', 'info'); });
 
   if (nf.sessao.ler()) carregar(); else telaLogin();

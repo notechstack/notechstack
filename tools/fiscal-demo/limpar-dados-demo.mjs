@@ -46,7 +46,8 @@ try {
     ['usuários do Auth', `delete from auth.users where id in (select id from demo_usuarios)`],
     ['reivindicações de teste grátis (desde a 1ª conta da demo)', `delete from nofiscal.fiscal_trial_claims where $1::timestamptz is not null and created_at >= $1`, [desde]],
     ['tentativas de acesso (desde a 1ª conta da demo)', `delete from public.fiscal_acesso_tentativas where $1::timestamptz is not null and em >= $1`, [desde]],
-    ['códigos de acesso (desde a 1ª conta da demo)', `delete from public.fiscal_acesso_codigos where $1::timestamptz is not null and enviado_em >= $1`, [desde]]
+    ['códigos de acesso (desde a 1ª conta da demo)', `delete from public.fiscal_acesso_codigos where $1::timestamptz is not null and enviado_em >= $1`, [desde]],
+    ['códigos de acesso por pedido (desde a 1ª conta da demo)', `delete from public.fiscal_acesso_codigos_pedidos where $1::timestamptz is not null and enviado_em >= $1`, [desde]]
   ];
   console.log(`[limpar] padrão de e-mail ${padrao} · desde ${desde ? new Date(desde).toISOString() : '(nenhuma conta)'}`);
   for (const [nome, sql, valores] of passos) {
