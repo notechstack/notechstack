@@ -284,7 +284,7 @@ export async function runHomologacao(deps: HomologacaoDeps): Promise<{ relatorio
       codigos.add(r.code)
       nota.codigo = r.code
       nota.mensagem = mask(r.message)
-    } else if (r.kind === 'unavailable') {
+    } else if (r.kind === 'unavailable' || r.kind === 'dps_em_uso') {
       for (const c of r.reason.match(/E\d{3,4}/g) ?? []) codigos.add(c)
       nota.mensagem = mask(r.reason)
     } else {
