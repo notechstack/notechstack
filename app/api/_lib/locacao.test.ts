@@ -276,7 +276,7 @@ describe('DANFSe da locação', () => {
     expect(texto).toContain('LOCAÇÃO DE BEM IMÓVEL')
     expect(texto).toContain('Rua das Flores, 120, apto 32 - Centro - CEP 13015-100')
     expect(texto).toContain('3423.12.345.0001')
-    expect(texto).toContain('Não incidência')
+    expect(texto).toContain('Não Incidência')
     expect(texto).toContain('200 / 200027')
   })
 

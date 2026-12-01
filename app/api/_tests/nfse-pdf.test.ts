@@ -69,19 +69,20 @@ describe('GET /v1/nfse/:id/pdf', () => {
     expect(texts).toContain('123.456.789-09') // CPF do tomador
     expect(texts).toContain('Paciente de Teste')
     expect(texts).toContain('R$ 42,90')
-    expect(texts).toContain('Prestador do serviço')
+    expect(texts).toContain('Prestador')
     for (const title of [
-      'CHAVE DE ACESSO DA NFS-E E IDENTIFICAÇÃO',
+      'CHAVE DE ACESSO DA NFS-e',
       'PRESTADOR / FORNECEDOR',
       'TOMADOR / ADQUIRENTE',
       'SERVIÇO PRESTADO',
       'TRIBUTAÇÃO MUNICIPAL (ISSQN)',
-      'VALOR TOTAL DA NFS-E',
+      'VALOR TOTAL DA NFS-e',
       'INFORMAÇÕES COMPLEMENTARES',
+      'TRIBUTAÇÃO IBS/CBS',
     ]) {
       expect(texts, title).toContain(title)
     }
-    expect(all).toContain('Lei 12.741/2012')
+    expect(all).toContain('Lei nº 12.741/2012')
     expect(all).toContain('A autenticidade desta NFS-e pode ser verificada')
     expect(all).not.toContain('CANCELADA')
 
@@ -108,7 +109,7 @@ describe('GET /v1/nfse/:id/pdf', () => {
     expect(res.status).toBe(200)
     const texts = pdfTexts(new Uint8Array(await res.arrayBuffer()))
     expect(texts).toContain('CANCELADA')
-    expect(texts).toContain('Cancelada')
+    expect(texts).toContain('NFS-e Cancelada')
   })
 
   it('nota rejeitada ou em fila: 409', async () => {

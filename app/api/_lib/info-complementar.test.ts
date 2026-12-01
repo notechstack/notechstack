@@ -189,7 +189,7 @@ describe('DANFSe', () => {
     expect(parseNfseXml(xml).dps.xInfComp).toBe(BANCO)
     const texts = pdfTexts(await renderDanfse(xml))
     expect(texts.join('\n')).toContain('Dados bancários: Caixa Economica Federal - Agencia: 0001 - Conta Corrente: 00012345-6')
-    expect(texts.join('\n')).toContain('Totais aproximados dos tributos')
+    expect(texts.join('\n')).toContain('Totais aproximados dos Tributos')
   })
 
   it('sem o campo, só os totais', async () => {

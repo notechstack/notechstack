@@ -288,13 +288,13 @@ describe('DANFSe da exportação', () => {
     expect(dados.dps.cPaisResult).toBe('US')
     const textos = pdfTexts(await renderDanfse(nfse)).join('\n')
     expect(textos).toContain('NIF 98-7654321')
-    expect(textos).toContain('Exportação de serviço')
-    expect(textos).toContain('COMÉRCIO EXTERIOR (EXPORTAÇÃO DE SERVIÇO)')
+    expect(textos).toContain('Exportação de Serviço')
+    expect(textos).toContain('COMÉRCIO EXTERIOR')
     expect(textos).toContain('Transfronteiriço')
     expect(textos).toMatch(/USD - D.lar dos Estados Unidos \(220\)/)
     expect(textos).toContain('2000,00')
     expect(textos).toMatch(/Estados Unidos \(US\)/)
-    expect(textos).toContain('Cidade / País / Código postal')
+    expect(textos).toContain('País / Código Postal')
   })
 
   it('leiaute de produção: modo 4 do XML (movimento temporário) aparece com o nome certo', async () => {

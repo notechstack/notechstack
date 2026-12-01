@@ -1,4 +1,4 @@
-// DANFSe (NT 008 v1.02) gerado do XML da NFS-e, sem banco: casos de borda do renderizador.
+// DANFSe (leiaute do Portal Nacional) gerado do XML da NFS-e, sem banco: casos de borda do renderizador.
 import { writeFileSync } from 'node:fs'
 import { PDFDocument } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
@@ -41,16 +41,21 @@ describe('danfse-renderer', () => {
   it('produção: sem a tarja de produção restrita; valores e datas formatados', async () => {
     const texts = pdfTexts(await renderDanfse(nfse({ ambiente: 'producao' })))
     expect(texts).not.toContain('NFS-e SEM VALIDADE JURÍDICA')
-    expect(texts).toContain('Tipo de ambiente: Produção')
+    expect(texts).toContain('Tipo de Ambiente: 1')
+    expect(texts).toContain('Ambiente Gerador: 2')
+    expect(texts).toContain('Município: São Paulo - SP')
     expect(texts).toContain('R$ 1.234,50')
     expect(texts).toContain('1467')
     expect(texts).toContain('03/11/2026')
     expect(texts).toContain('03/11/2026 09:59:00')
     expect(texts).toContain('56.210.013/0001-40')
     expect(texts).toContain('12345678')
-    expect(texts).toContain('Optante - Microempresa ou Empresa de Pequeno Porte (ME/EPP)')
-    expect(texts).toContain('O DESTINATÁRIO É O PRÓPRIO TOMADOR/ADQUIRENTE DA OPERAÇÃO')
-    expect(texts.join('\n')).toContain('6,00% do valor do serviço')
+    expect(texts.some((t) => t.startsWith('Optante - Microempresa ou Empresa de'))).toBe(true)
+    expect(texts).toContain('DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e')
+    expect(texts).toContain('INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e')
+    expect(texts).toContain('NFS-e Gerada')
+    expect(texts).toContain('04.01.01 / -')
+    expect(texts.join('\n')).toContain('Totais aproximados dos Tributos cfe. Lei nº 12.741/2012: Federais: -; Estaduais: -; Municipais: -; Simples Nacional: 6,00%;')
   })
 
   it('descrição longa e caracteres fora da WinAnsi cabem numa página', async () => {
@@ -64,7 +69,7 @@ describe('danfse-renderer', () => {
   })
 
   // Nota 6 da JP Jardinagem (Robson, 25/11/2026): INSS retido de R$ 490,00 no Portal Nacional e "-" no nosso DANFSe.
-  it('INSS retido aparece em "Contribuição previdenciária retida"', async () => {
+  it('INSS retido aparece em "Contribuição Previdenciária - Retida"', async () => {
     const { xml } = buildDps({
       tenant: tenant({ ambiente: 'producao', codigo_municipio_ibge: '3507605' }),
       serie: '1',
@@ -82,16 +87,16 @@ describe('danfse-renderer', () => {
       now: new Date('2026-11-24T20:58:00Z'),
     })
     const texts = pdfTexts(await renderDanfse(testNfseXml({ dpsXml: xml, chave: CHAVE, nNFSe: 6 })))
-    const i = texts.indexOf('Contribuição previdenciária retida')
+    const i = texts.indexOf('Contribuição Previdenciária - Retida')
     expect(i).toBeGreaterThan(-1)
     // A linha desenha título e valor de cada campo em sequência.
     expect(texts[i + 1]).toBe('R$ 490,00')
-    expect(texts).toContain('Retido pelo tomador')
+    expect(texts).toContain('Retido pelo Tomador')
   })
 
   it('sem retenção federal: os campos federais ficam "-"', async () => {
     const texts = pdfTexts(await renderDanfse(nfse()))
-    expect(texts).toContain('Contribuição previdenciária retida')
+    expect(texts).toContain('Contribuição Previdenciária - Retida')
     expect(texts.join(' ')).not.toMatch(/R\$ 490/)
   })
 
