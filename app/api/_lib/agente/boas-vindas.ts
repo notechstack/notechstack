@@ -9,7 +9,7 @@ import type { Queryable } from '../db.js'
 import { logEvent } from '../log.js'
 import { abrirBoasVindas, ETAPAS_ANTES_DA_ATIVACAO } from './ativacao.js'
 import type { CatalogoDeServicos } from './catalogo-servicos.js'
-import { ehNao, ehSim, limpa, responder, formatarCodigoServico, type Contexto } from './conversa.js'
+import { ehConfirmar, ehNao, ehSim, limpa, responder, formatarCodigoServico, type Contexto } from './conversa.js'
 import { blocos } from './formato.js'
 import { LINHA_DA_PLANILHA, planoDeEscritorio } from './planos.js'
 
@@ -61,9 +61,10 @@ async function clienteDeExemplo(db: Queryable, tenantId: string): Promise<string
 /**
  * Mensagem de um tenant com `onboarding_etapa` diferente de `concluido`. Devolve `true` quando a
  * mensagem foi respondida aqui; `false` quando o onboarding acabou de ser concluído e a mensagem
- * deve seguir para o fluxo normal de pedido.
+ * deve seguir para o fluxo normal de pedido; `{ seguirCom }` quando o "sim" concluiu a conferência e
+ * o pedido guardado durante ela deve seguir no lugar do "sim".
  */
-export async function conversarNasBoasVindas(ctx: Contexto, texto: string): Promise<boolean> {
+export async function conversarNasBoasVindas(ctx: Contexto, texto: string): Promise<boolean | { seguirCom: string }> {
   const { db } = ctx.deps
   const { rows } = await db.query<{ onboarding_etapa: string }>(
     'select onboarding_etapa from nofiscal.fiscal_tenants where id = $1',
@@ -86,31 +87,84 @@ export async function conversarNasBoasVindas(ctx: Contexto, texto: string): Prom
     await concluir(db, ctx.tenantId, ctx.agora)
     return false
   }
-  if (etapa === 'boas_vindas_conferir') {
-    await conferir(ctx, texto)
-    return true
-  }
+  if (etapa === 'boas_vindas_conferir') return conferir(ctx, texto)
   throw new Error(`etapa de onboarding desconhecida: ${etapa}`)
 }
 
-async function conferir(ctx: Contexto, texto: string): Promise<void> {
-  const { db } = ctx.deps
-  if (ehSim(texto)) {
-    await concluir(db, ctx.tenantId, ctx.agora)
-    const pronto = textoPronto(await clienteDeExemplo(db, ctx.tenantId))
-    const { rows } = await db.query<{ plan: string }>('select plan from nofiscal.fiscal_tenants where id = $1', [ctx.tenantId])
-    // Escritório: além do pedido avulso, a planilha com as notas do mês.
-    await responder(ctx, planoDeEscritorio(rows[0]?.plan) ? blocos(pronto, LINHA_DA_PLANILHA) : pronto)
+/** Pedido guardado durante a conferência vale por um dia; depois disso, o "sim" só conclui. */
+const VALIDADE_DO_PEDIDO_GUARDADO_MS = 24 * 3600_000
 
-    return
+/**
+ * "Não" com complemento ("Não é pela Dellacont, é pela empresa Lais", "não, o código está errado") também é não.
+ * "Não" seguido de pedido ("não, nota pra Maria…") fica como pedido guardado, não como correção.
+ */
+const comecaComNao = (texto: string) => /^(nao|n)\b/.test(limpa(texto)) && !/\b(nota|emit\w*|nfs-?e)\b.*\d/.test(limpa(texto))
+
+async function pedidoGuardado(ctx: Contexto): Promise<string | null> {
+  const { rows } = await ctx.deps.db.query<{ texto: string | null; em: string | null }>(
+    `select agente_conversa #>> '{boas_vindas,pedido,texto}' as texto, agente_conversa #>> '{boas_vindas,pedido,em}' as em
+       from nofiscal.fiscal_tenants where id = $1`,
+    [ctx.tenantId],
+  )
+  const r = rows[0]
+  if (!r?.texto || !r.em) return null
+  return ctx.agora.getTime() - new Date(r.em).getTime() <= VALIDADE_DO_PEDIDO_GUARDADO_MS ? r.texto : null
+}
+
+/** Guarda a mensagem que não é resposta da conferência (Dellacont, 01/12/2026: o pedido se perdia). */
+async function guardarPedido(ctx: Contexto, texto: string): Promise<void> {
+  await ctx.deps.db.query(
+    `update nofiscal.fiscal_tenants
+        set agente_conversa = jsonb_set(coalesce(agente_conversa, '{}'::jsonb), '{boas_vindas}',
+              coalesce(agente_conversa -> 'boas_vindas', '{}'::jsonb) || jsonb_build_object('pedido', jsonb_build_object('texto', $2::text, 'em', $3::timestamptz))),
+            updated_at = $3
+      where id = $1`,
+    [ctx.tenantId, texto, ctx.agora],
+  )
+  logEvent('agente.onboarding_pedido_guardado', { tenant_id: ctx.tenantId })
+}
+
+async function conferir(ctx: Contexto, texto: string): Promise<true | { seguirCom: string }> {
+  const { db } = ctx.deps
+  if (ehSim(texto) || ehConfirmar(texto)) {
+    const guardado = await pedidoGuardado(ctx)
+    await concluir(db, ctx.tenantId, ctx.agora)
+    if (guardado) {
+      await responder(ctx, 'Configuração confirmada. Agora sigo com o pedido que você mandou.')
+      return { seguirCom: guardado }
+    }
+    const pronto = textoPronto(await clienteDeExemplo(db, ctx.tenantId))
+    // Escritório: além do pedido avulso, a planilha com as notas do mês.
+    await responder(ctx, (await ehEscritorio(ctx)) ? blocos(pronto, LINHA_DA_PLANILHA) : pronto)
+    return true
   }
-  if (ehNao(texto)) {
-    await responder(ctx, `Corrija o que precisar em ${ctx.links.conta}. Quando terminar, me diga "pronto".`)
-    return
+  if (ehNao(texto) || comecaComNao(texto)) {
+    const corrigir = `Corrija o que precisar em ${ctx.links.conta}. Quando terminar, me diga "pronto".`
+    // Escritório: a empresa da pergunta é a da conta; nota por outra empresa não pede correção nenhuma.
+    await responder(
+      ctx,
+      (await ehEscritorio(ctx))
+        ? blocos(
+            corrigir,
+            'Se o que não bate é só a empresa: as notas podem sair por qualquer empresa cadastrada em Minhas empresas. Responda "sim" aqui e depois peça assim: nota pela EMPRESA para o CLIENTE, valor.',
+          )
+        : corrigir,
+    )
+    return true
   }
   if (limpa(texto) === 'pronto') {
     await responder(ctx, await perguntaDeConferencia(db, ctx.tenantId, ctx.deps.catalogo))
-    return
+    return true
   }
-  await responder(ctx, `${TEXTOS_BOAS_VINDAS.antesDeEmitir}.\n${await perguntaDeConferencia(db, ctx.tenantId, ctx.deps.catalogo)}`)
+  await guardarPedido(ctx, texto)
+  await responder(
+    ctx,
+    `${TEXTOS_BOAS_VINDAS.antesDeEmitir}. Guardei o seu pedido e sigo com ele assim que você responder "sim".\n${await perguntaDeConferencia(db, ctx.tenantId, ctx.deps.catalogo)}`,
+  )
+  return true
+}
+
+async function ehEscritorio(ctx: Contexto): Promise<boolean> {
+  const { rows } = await ctx.deps.db.query<{ plan: string }>('select plan from nofiscal.fiscal_tenants where id = $1', [ctx.tenantId])
+  return planoDeEscritorio(rows[0]?.plan)
 }
