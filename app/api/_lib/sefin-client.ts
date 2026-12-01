@@ -256,12 +256,14 @@ export function createSefinClient(options: SefinClientOptions = {}): SefinClient
 
       const erros = mensagens(body)
       if (erros.some((m) => m.codigo === 'E0014')) {
-        // Esta DPS já gerou NFS-e (envio anterior cuja resposta se perdeu): busca a nota.
+        // Esta DPS já gerou NFS-e (envio anterior cuja resposta se perdeu, ou outro sistema): busca a nota.
         const consulta = await consultar(tenant, dps.id, pem)
         if (consulta.kind === 'found') {
           return { kind: 'authorized', chaveAcesso: consulta.chaveAcesso, xmlDps, xmlNfse: consulta.xmlNfse }
         }
-        return { kind: 'unavailable', reason: `E0014 e a consulta não achou a NFS-e (${consulta.kind})` }
+        // 404 é resposta firme (a DPS existe e não é visível para nós); falha de rede ou 5xx não diz nada.
+        if (consulta.kind === 'not_found') return { kind: 'dps_em_uso', reason: 'E0014 e a consulta por Id respondeu 404' }
+        return { kind: 'unavailable', reason: `E0014 e a consulta não achou a NFS-e (${consulta.reason})` }
       }
       if (erros.length === 0) return { kind: 'unavailable', reason: `HTTP ${response.status} sem mensagens de erro` }
       if (isTransientCode(erros[0].codigo)) return { kind: 'unavailable', reason: describe(erros) }

@@ -39,6 +39,17 @@ export const DEFAULT_BATCH = 25
 export const MARGEM_DONO_MS = 10 * 60_000
 /** Quantos números já usados por outro sistema o motor pula numa rodada antes de deixar para a próxima. */
 export const MAX_RENUMERACOES = 40
+/** Da 2ª renumeração seguida em diante, a série salta para o bloco de mil seguinte em vez de +1. */
+export const BLOCO_SALTO = 1000
+
+/**
+ * Primeiro número do bloco de mil acima do número usado: 1 → 1001, 2 → 1001, 1001 → 2001.
+ * Caso real (01/12/2026, filhas da Dellacont): outro sistema já tinha usado série 1 desde o nº 1; ir de um em um
+ * gasta uma transmissão por número ocupado. O salto põe a série longe da faixa do outro sistema de uma vez.
+ */
+export function numeroDoSalto(numeroUsado: number): number {
+  return (Math.floor(numeroUsado / BLOCO_SALTO) + 1) * BLOCO_SALTO + 1
+}
 
 /**
  * A NFS-e que a Sefin devolveu para a nossa DPS (E0014 ou consulta por Id) é mesmo desta nota?
@@ -331,10 +342,23 @@ async function processClaimed(deps: EmissionDeps, now: Date, claimed: Claimed & 
         return { kind: 'unavailable', reason: errorText(error) }
       }
     }
-    /** Número da DPS já usado por outro sistema: pega o próximo da série e grava na nota (que segue `sent`). */
-    const renumerar = async (): Promise<boolean> => {
+    let renumeracoes = 0
+    /**
+     * Número da DPS já usado por outro sistema: pega o próximo da série e grava na nota (que segue `sent`).
+     * Da 2ª renumeração seguida em diante, a série salta antes para o bloco de mil seguinte (`numeroDoSalto`).
+     */
+    const renumerar = async (motivo: 'outro_sistema' | 'nao_visivel'): Promise<boolean> => {
       const anterior = invoice.dps_numero
+      const salto = renumeracoes >= 1 ? numeroDoSalto(anterior) : null
       const novo = await db.transaction(async (tx) => {
+        if (salto !== null) {
+          // Só avança a série; se outra nota já passou do salto, fica onde está.
+          await tx.query(
+            `update nofiscal.fiscal_dps_series set next_number = greatest(next_number, $3)
+              where tenant_id = $1 and serie = $2`,
+            [claimed.tenant.id, invoice.dps_serie, salto],
+          )
+        }
         const numero = await allocateDpsNumber(tx, claimed.tenant.id, invoice.dps_serie)
         const idDps = sefin.idDps({ tenant: claimed.tenant, serie: invoice.dps_serie, numero })
         const r = await tx.query(
@@ -344,23 +368,48 @@ async function processClaimed(deps: EmissionDeps, now: Date, claimed: Claimed & 
         return r.rowCount === 1 ? { numero, idDps } : null
       })
       if (!novo) return false
+      renumeracoes++
       invoice = { ...invoice, dps_numero: novo.numero, id_dps: novo.idDps }
       logEvent('nofiscal.dps_numero_em_uso', {
         invoice_id: claimed.id,
         serie: invoice.dps_serie,
         numero_usado: anterior,
         numero_novo: novo.numero,
+        motivo,
+        salto: salto !== null,
       })
       return true
     }
-    /** Transmite; se a Sefin devolver a nota de outro sistema (mesmo Id de DPS), renumera e transmite de novo. */
-    const transmitir = async (): Promise<Outcome> => {
+    /**
+     * Transmite; se o Id da DPS já for de outro sistema, renumera e transmite de novo.
+     * - A Sefin devolveu a nota de outro sistema (E0014 + consulta achou, `nfseDestaNota` falso): renumera sempre,
+     *   porque a nota achada prova que o Id não é nosso.
+     * - E0014 + consulta 404 (`dps_em_uso`): só renumera se `idInedito`, isto é, se nós nunca transmitimos este Id
+     *   (nota que acabou de sair de `queued`/`signing`, ou que acabou de ser renumerada). Se este Id já foi
+     *   transmitido numa rodada anterior cuja resposta se perdeu, a DPS que existe pode ser a NOSSA, ainda não
+     *   visível na consulta; renumerar emitiria a mesma nota duas vezes. Aí segue em retentativa, como antes.
+     */
+    const transmitir = async (idInedito: boolean): Promise<Outcome> => {
       for (let i = 0; i < MAX_RENUMERACOES; i++) {
         const resultado = await emitir()
+        if (resultado.kind === 'dps_em_uso') {
+          if (!idInedito) {
+            return await markRetrying(
+              db,
+              now,
+              claimed.id,
+              `${resultado.reason}; este Id já foi transmitido antes, então não renumera (risco de nota em dobro)`,
+              cert,
+            )
+          }
+          if (!(await renumerar('nao_visivel'))) return 'failed'
+          continue
+        }
         if (resultado.kind !== 'authorized' || nfseDestaNota(resultado.xmlNfse, criadaEm)) {
           return await applyEmitir(db, now, claimed.id, resultado, cert)
         }
-        if (!(await renumerar())) return 'failed'
+        if (!(await renumerar('outro_sistema'))) return 'failed'
+        idInedito = true
       }
       return await markRetrying(
         db,
@@ -379,7 +428,9 @@ async function processClaimed(deps: EmissionDeps, now: Date, claimed: Claimed & 
           where id = $1 and status = 'signing'`,
         [claimed.id, attempts, minutesFrom(now, BACKOFF_MINUTES[attempts - 1]), now],
       )
-      return await transmitir()
+      // Vinda de `queued` (número recém-alocado) ou de `signing` (a nota vai a `sent` antes de transmitir):
+      // este Id nunca foi transmitido.
+      return await transmitir(true)
     }
 
     const consulta = await consultar()
@@ -388,8 +439,8 @@ async function processClaimed(deps: EmissionDeps, now: Date, claimed: Claimed & 
         return await markIssued(db, now, claimed.id, consulta.chaveAcesso, null, consulta.xmlNfse, cert)
       }
       // A DPS achada é de outro sistema: esta nota nunca saiu. Novo número e transmite.
-      if (!(await renumerar())) return 'failed'
-      return await transmitir()
+      if (!(await renumerar('outro_sistema'))) return 'failed'
+      return await transmitir(true)
     }
 
     if (claimed.plan === 'final_consult') {
@@ -397,7 +448,8 @@ async function processClaimed(deps: EmissionDeps, now: Date, claimed: Claimed & 
       return await markRejected(db, now, claimed.id, 'SEFIN_UNAVAILABLE', reason, cert)
     }
     if (consulta.kind === 'unavailable') return await markRetrying(db, now, claimed.id, consulta.reason, cert)
-    return await transmitir()
+    // Retentativa: este Id já foi transmitido numa rodada anterior.
+    return await transmitir(false)
   } catch (error) {
     logEvent('nofiscal.process_failed', {
       invoice_id: claimed.id,

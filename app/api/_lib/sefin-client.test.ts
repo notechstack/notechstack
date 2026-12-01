@@ -146,6 +146,31 @@ describe('emissão pelo cliente real', () => {
     expect(result.kind === 'authorized' && first.kind === 'authorized' && result.chaveAcesso === first.chaveAcesso).toBe(true)
   })
 
+  it('E0014 e a consulta por Id em 404 → dps_em_uso; consulta em 5xx ou sem rede → unavailable', async () => {
+    const cert = sharedTestCertificate().certificado
+    const t = tenant()
+    const e0014 = { status: 400, body: JSON.stringify({ erros: [{ Codigo: 'E0014', Descricao: 'DPS já existe' }] }) }
+    const comConsulta = (consulta: () => Promise<{ status: number; body: string }>) =>
+      createSefinClient({ transport: async (request) => (request.method === 'POST' ? e0014 : consulta()) })
+
+    const naoVisivel = comConsulta(async () => ({ status: 404, body: '' }))
+    expect(await naoVisivel.emitir({ tenant: t, invoice: invoiceFor(naoVisivel, t, 1), certificado: cert })).toMatchObject({
+      kind: 'dps_em_uso',
+    })
+
+    const fora = comConsulta(async () => ({ status: 503, body: '' }))
+    const r503 = await fora.emitir({ tenant: t, invoice: invoiceFor(fora, t, 1), certificado: cert })
+    expect(r503).toMatchObject({ kind: 'unavailable' })
+    expect(r503.kind === 'unavailable' && r503.reason).toContain('HTTP 503')
+
+    const semRede = comConsulta(async () => {
+      throw new Error('ETIMEDOUT')
+    })
+    expect(await semRede.emitir({ tenant: t, invoice: invoiceFor(semRede, t, 1), certificado: cert })).toMatchObject({
+      kind: 'unavailable',
+    })
+  })
+
   it('dado fora do leiaute vira rejected DPS_INVALID sem transmitir', async () => {
     const fake = fakeSefin()
     const client = createSefinClient({ transport: fake.transport })
