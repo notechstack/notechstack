@@ -35,6 +35,8 @@ export type NfseData = {
   xLocEmi: string | null
   xLocPrestacao: string | null
   xLocIncid: string | null
+  /** IBGE do município de incidência do ISSQN. */
+  cLocIncid: string | null
   xTribNac: string | null
   xTribMun: string | null
   xNBS: string | null
@@ -59,6 +61,7 @@ export type NfseData = {
     vDescIncond: string | null
     vDescCond: string | null
     tribISSQN: string | null
+    tpImunidade: string | null
     tpRetISSQN: string | null
     /** `trib/tribFed` (opcional): retenções federais e PIS/COFINS próprios. */
     tribFed: TribFed | null
@@ -70,13 +73,37 @@ export type NfseData = {
     ibscbs: IbsCbsDps | null
     /** `serv/locPrest/cPaisPrestacao`: serviço prestado no exterior. */
     cPaisPrestacao: string | null
+    /** `serv/locPrest/cLocPrestacao`: IBGE do local da prestação. */
+    cLocPrestacao: string | null
+    /** `IBSCBS/finNFSe` (0 = NFS-e regular); ausente sem o grupo IBS/CBS. */
+    finNFSe: string | null
     /** `tribMun/cPaisResult`: país do resultado do serviço exportado. */
     cPaisResult: string | null
     /** `serv/comExt` (exportação de serviço). */
     comExt: ComExtDps | null
   }
   /** `infNFSe/IBSCBS`: o que a Sefin calculou de IBS e CBS (só quando a DPS levou o grupo). */
-  ibscbsNfse: { xLocalidadeIncid: string | null; vBC: string | null; vIBSTot: string | null; vCBS: string | null; vTotNF: string | null } | null
+  ibscbsNfse: IbsCbsNfse | null
+}
+
+export type IbsCbsNfse = {
+  cLocalidadeIncid: string | null
+  xLocalidadeIncid: string | null
+  vBC: string | null
+  pIBSUF: string | null
+  pRedAliqUF: string | null
+  pAliqEfetUF: string | null
+  pIBSMun: string | null
+  pRedAliqMun: string | null
+  pAliqEfetMun: string | null
+  pCBS: string | null
+  pRedAliqCBS: string | null
+  pAliqEfetCBS: string | null
+  vIBSTot: string | null
+  vIBSUF: string | null
+  vIBSMun: string | null
+  vCBS: string | null
+  vTotNF: string | null
 }
 
 /** `serv/comExt` nos três leiautes; `r2` = release 2 da NT 009 (tabela nova de `mdPrestacao`, `nDUIMP`/`nDUE`). */
@@ -279,6 +306,32 @@ function ibscbsDps(node: El | null): IbsCbsDps | null {
   }
 }
 
+/** `infNFSe/IBSCBS`: o que a Sefin calculou de IBS e CBS. */
+function ibscbsNfse(node: El | null): IbsCbsNfse | null {
+  if (!node) return null
+  const v = child(node, 'valores')
+  const tot = child(node, 'totCIBS')
+  return {
+    cLocalidadeIncid: text(node, 'cLocalidadeIncid'),
+    xLocalidadeIncid: text(node, 'xLocalidadeIncid'),
+    vBC: text(v, 'vBC'),
+    pIBSUF: text(v, 'uf', 'pIBSUF'),
+    pRedAliqUF: text(v, 'uf', 'pRedAliqUF'),
+    pAliqEfetUF: text(v, 'uf', 'pAliqEfetUF'),
+    pIBSMun: text(v, 'mun', 'pIBSMun'),
+    pRedAliqMun: text(v, 'mun', 'pRedAliqMun'),
+    pAliqEfetMun: text(v, 'mun', 'pAliqEfetMun'),
+    pCBS: text(v, 'fed', 'pCBS'),
+    pRedAliqCBS: text(v, 'fed', 'pRedAliqCBS'),
+    pAliqEfetCBS: text(v, 'fed', 'pAliqEfetCBS'),
+    vIBSTot: text(tot, 'gIBS', 'vIBSTot'),
+    vIBSUF: text(tot, 'gIBS', 'gIBSUFTot', 'vIBSUF'),
+    vIBSMun: text(tot, 'gIBS', 'gIBSMunTot', 'vIBSMun'),
+    vCBS: text(tot, 'gCBS', 'vCBS'),
+    vTotNF: text(tot, 'vTotNF'),
+  }
+}
+
 export function parseNfseXml(xml: string): NfseData {
   const errors: string[] = []
   const doc = new DOMParser({
@@ -312,6 +365,7 @@ export function parseNfseXml(xml: string): NfseData {
     xLocEmi: text(inf, 'xLocEmi'),
     xLocPrestacao: text(inf, 'xLocPrestacao'),
     xLocIncid: text(inf, 'xLocIncid'),
+    cLocIncid: text(inf, 'cLocIncid'),
     xTribNac: text(inf, 'xTribNac'),
     xTribMun: text(inf, 'xTribMun'),
     xNBS: text(inf, 'xNBS'),
@@ -347,6 +401,7 @@ export function parseNfseXml(xml: string): NfseData {
       vDescIncond: text(valoresDps, 'vDescCondIncond', 'vDescIncond'),
       vDescCond: text(valoresDps, 'vDescCondIncond', 'vDescCond'),
       tribISSQN: text(valoresDps, 'trib', 'tribMun', 'tribISSQN'),
+      tpImunidade: text(valoresDps, 'trib', 'tribMun', 'tpImunidade'),
       tpRetISSQN: text(valoresDps, 'trib', 'tribMun', 'tpRetISSQN'),
       tribFed: tribFed(child(valoresDps, 'trib', 'tribFed')),
       pTotTribSN: text(totTrib, 'pTotTribSN'),
@@ -356,18 +411,12 @@ export function parseNfseXml(xml: string): NfseData {
       xInfComp: text(infDps, 'serv', 'infoCompl', 'xInfComp') ?? text(infDps, 'infAdic', 'xInfComp'),
       ibscbs: ibscbsDps(child(infDps, 'IBSCBS')),
       cPaisPrestacao: text(infDps, 'serv', 'locPrest', 'cPaisPrestacao'),
+      cLocPrestacao: text(infDps, 'serv', 'locPrest', 'cLocPrestacao'),
+      finNFSe: text(infDps, 'IBSCBS', 'finNFSe'),
       cPaisResult: text(valoresDps, 'trib', 'tribMun', 'cPaisResult'),
       // Release 2: `indDest` em infDPS (fora do IBSCBS).
       comExt: comExtDps(child(infDps, 'serv', 'comExt'), child(infDps, 'indDest') !== null),
     },
-    ibscbsNfse: child(inf, 'IBSCBS')
-      ? {
-          xLocalidadeIncid: text(inf, 'IBSCBS', 'xLocalidadeIncid'),
-          vBC: text(inf, 'IBSCBS', 'valores', 'vBC'),
-          vIBSTot: text(inf, 'IBSCBS', 'totCIBS', 'gIBS', 'vIBSTot'),
-          vCBS: text(inf, 'IBSCBS', 'totCIBS', 'gCBS', 'vCBS'),
-          vTotNF: text(inf, 'IBSCBS', 'totCIBS', 'vTotNF'),
-        }
-      : null,
+    ibscbsNfse: ibscbsNfse(child(inf, 'IBSCBS')),
   }
 }

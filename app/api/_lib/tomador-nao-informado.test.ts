@@ -235,7 +235,7 @@ describe('DANFSe da nota sem tomador', () => {
     const nfse = testNfseXml({ dpsXml: xml, chave: '35076052256210013000140000000000009261100000000010', nNFSe: 9 })
     expect(parseNfseXml(nfse).dps.tomador).toBeNull()
     const textos = pdfTexts(await renderDanfse(nfse))
-    expect(textos).toContain('TOMADOR/ADQUIRENTE DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e')
+    expect(textos).toContain('TOMADOR / ADQUIRENTE DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e')
     expect(textos).toContain('Consulta avulsa')
   })
 })
