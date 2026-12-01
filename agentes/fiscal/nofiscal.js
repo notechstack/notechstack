@@ -136,13 +136,51 @@
     var n = Number(t);
     return n >= 0 && n <= 100 ? n : null;
   }
-  function validarCartao(d) {
+  /* Validade do cartão como a pessoa digitar: 1034, 10/34, 10 34, 10-34, 10/2034, 1/34 (→ 01/34).
+     Devolve {mes, ano (4 dígitos), texto: 'MM/AA'} ou {erro}. Vence no fim do mês impresso; `agora` só nos testes. */
+  function validadeCartao(v, agora) {
+    var t = String(v == null ? '' : v).trim();
+    var m = /^(\d{1,2})\s*[\/\-.\s]\s*(\d{2}|\d{4})$/.exec(t) || /^(\d{2})(\d{2}|\d{4})$/.exec(t) || /^(\d)(\d{2})$/.exec(t);
+    if (!m) return { erro: 'Use o formato MM/AA.' };
+    var mes = parseInt(m[1], 10);
+    var ano = m[2].length === 4 ? parseInt(m[2], 10) : 2000 + parseInt(m[2], 10);
+    if (mes < 1 || mes > 12) return { erro: 'Mês inválido: use de 01 a 12.' };
+    var hoje = agora && typeof agora.getFullYear === 'function' ? agora : new Date();
+    var anoHoje = hoje.getFullYear(), mesHoje = hoje.getMonth() + 1;
+    if (ano < anoHoje || (ano === anoHoje && mes < mesHoje)) return { erro: 'Este cartão está vencido. Confira a validade ou use outro cartão.' };
+    if (ano > anoHoje + 20) return { erro: 'Confira o ano da validade.' };
+    return { mes: mes, ano: ano, texto: (mes < 10 ? '0' : '') + mes + '/' + String(ano).slice(2) };
+  }
+  /* Máscara do campo enquanto digita: 1034 → 10/34, 5 → 05/; apagando, não devolve a barra; colar "10/2034" também passa. */
+  function formatarValidade(v, apagando) {
+    var bruto = String(v == null ? '' : v);
+    var sep = /^\s*(\d)\s*[\/\-.\s]/.exec(bruto);
+    var d = digitos(bruto);
+    if (sep) return sep[1] + '/' + d.slice(1, 5);
+    if (!d) return '';
+    if (d.length === 1) return !apagando && d > '1' ? '0' + d + '/' : d;
+    if (d.length === 2) return apagando ? d : d + '/';
+    return d.slice(0, 2) + '/' + d.slice(2, 6);
+  }
+  function ligarValidade(el) {
+    if (!el) return;
+    el.addEventListener('input', function (ev) {
+      var novo = formatarValidade(el.value, !!(ev && ev.inputType && ev.inputType.indexOf('delete') === 0));
+      if (novo !== el.value) el.value = novo;
+    });
+    el.addEventListener('blur', function () {
+      var r = validadeCartao(el.value);
+      if (r.texto) el.value = r.texto;
+    });
+  }
+  function validarCartao(d, agora) {
     d = d || {};
     var erros = {};
     var num = digitos(d.numero);
     if (num.length < 13 || num.length > 19) erros.numero = 'Confira o número do cartão.';
     if (texto(d.nome).length < 2) erros.nome = 'Informe o nome impresso no cartão.';
-    if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(texto(d.validade))) erros.validade = 'Use o formato MM/AA.';
+    var val = validadeCartao(d.validade, agora);
+    if (val.erro) erros.validade = val.erro;
     var cvv = digitos(d.cvv);
     if (cvv.length < 3 || cvv.length > 4) erros.cvv = 'O CVV tem 3 ou 4 dígitos.';
     var e = d.endereco || {};
@@ -299,10 +337,10 @@
 
   /* Cartão direto no Pagar.me (/tokens?appId=<public_key>); devolve só o id do token. */
   function tokenizarCartao(publicKey, c) {
-    var partes = texto(c.validade).split('/');
+    var val = validadeCartao(c.validade);
     var corpo = { type: 'card', card: {
       number: digitos(c.numero), holder_name: texto(c.nome),
-      exp_month: parseInt(partes[0], 10), exp_year: parseInt('20' + partes[1], 10), cvv: digitos(c.cvv)
+      exp_month: val.mes, exp_year: val.ano, cvv: digitos(c.cvv)
     } };
     return fetch(PAGARME + '/tokens?appId=' + encodeURIComponent(publicKey || ''), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo)
@@ -490,6 +528,7 @@
     mascararEmail: mascararEmail, mascararTelefone: mascararTelefone,
     dataBR: dataBR, diaMes: diaMes, horaBR: horaBR, reais: reais, rotuloPlano: rotuloPlano, planoDaUrl: planoDaUrl, cicloDaUrl: cicloDaUrl,
     titular: titular, percentual: percentual, validarCartao: validarCartao, enderecoDoCartao: enderecoDoCartao,
+    validadeCartao: validadeCartao, formatarValidade: formatarValidade, ligarValidade: ligarValidade,
     formatarCodigo: formatarCodigo, buscarCodigos: buscarCodigos,
     sessao: sessao, cadastro: cadastro, aba: abaTexto, nomePlano: nomePlano,
     funcao: funcao, app: app, pedirCodigo: pedirCodigo, verificarCodigo: verificarCodigo, erroDoCodigo: erroDoCodigo, tokenizarCartao: tokenizarCartao,
