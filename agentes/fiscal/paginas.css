@@ -210,17 +210,35 @@
 .nf-resumo-preco p{margin:10px 0 0;font-size:13px;line-height:1.45;color:var(--fi-texto-sec)}
 
 /* Tabelas de notas (Relatórios e NF-e): filtros, coluna fixa de baixar, seleção e .zip em lote (conta/notas-lista.js) */
-.nf-filtros{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px;margin-top:6px}
-.nf-filtros .nf-filtro-busca,.nf-filtros .nf-atalhos{grid-column:1/-1}
+.nf-filtros{margin-top:6px}
+/* À vista: só a busca e os dois menus (Filtros e Baixar em lote), que abrem logo abaixo. */
+.nf-filtros-topo{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.nf-filtros-topo .nf-filtro-busca{flex:1 1 240px}
+.nf-so-leitor{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.nf-menu-btn{appearance:none;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:9px 14px;border:1.5px solid var(--fi-borda);border-radius:14px;background:var(--fi-branco);color:var(--fi-texto);font:600 14px/1.2 var(--font-core,'Sora',sans-serif);cursor:pointer;white-space:nowrap}
+.nf-menu-btn::after{content:'';width:7px;height:7px;margin-top:-4px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);transition:transform .15s}
+.nf-menu-btn[aria-expanded=true]{border-color:var(--fi-texto)}
+.nf-menu-btn[aria-expanded=true]::after{margin-top:3px;transform:rotate(-135deg)}
+.nf-menu-btn:hover{border-color:var(--fi-texto)}
+.nf-menu-btn:focus-visible{outline:2px solid var(--fi-acento);outline-offset:2px}
+.nf-menu-btn--ativo{background:var(--fi-texto);border-color:var(--fi-texto);color:var(--fi-branco)}
+.nf-filtros-painel{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px;margin-top:10px;padding:14px 16px;border-radius:16px;background:var(--fi-fundo-alt)}
+.nf-filtros-painel[hidden]{display:none}
+.nf-filtros-painel .nf-atalhos{grid-column:1/-1}
+.nf-filtros-painel .nf-campo input,.nf-filtros-painel .nf-campo select{background:var(--fi-branco)}
+/* Totais numa linha só, discretos (os cartões grandes saíram). */
+.nf-totais--linha{display:flex;flex-wrap:wrap;gap:6px 22px;margin:14px 0 0}
+.nf-totais--linha > div{display:flex;align-items:baseline;gap:7px;padding:0;border-radius:0;background:none}
+.nf-totais--linha dd{margin:0;font-size:15px;font-weight:700}
 .nf-filtros .nf-campo input,.nf-filtros .nf-campo select{min-height:44px;padding:9px 12px;font-size:15px}
 .nf-filtros .nf-campo label{font-size:13px}
-@media(min-width:760px){.nf-filtros{grid-template-columns:minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,1fr) minmax(0,1fr)}}
+@media(min-width:760px){.nf-filtros-painel{grid-template-columns:minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,1fr) minmax(0,1fr)}}
 .nf-atalhos{display:flex;flex-wrap:wrap;gap:8px}
 .nf-chip{appearance:none;min-height:34px;padding:6px 14px;border:1.5px solid var(--fi-borda);border-radius:999px;background:var(--fi-branco);color:var(--fi-texto);font:600 13px/1.2 var(--font-core,'Sora',sans-serif);cursor:pointer;white-space:nowrap}
 .nf-chip:hover{border-color:var(--fi-texto)}
 .nf-chip:focus-visible{outline:2px solid var(--fi-acento);outline-offset:2px}
 .nf-chip[aria-pressed=true]{background:var(--fi-texto);border-color:var(--fi-texto);color:var(--fi-branco)}
-.nf-lote{margin-top:16px;padding:14px 16px;border-radius:16px;background:var(--fi-fundo-alt)}
+.nf-lote{margin-top:10px;padding:14px 16px;border-radius:16px;background:var(--fi-fundo-alt)}
 .nf-lote-resumo{margin:0;font-size:14px;font-weight:600}
 .nf-lote-acoes{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin-top:10px}
 .nf-lote-acoes .fi-link-btn{font-size:14px}
@@ -250,4 +268,5 @@
   .nf-tabela--lote td .nf-col-acoes-dentro{flex-direction:column;align-items:flex-start;gap:6px}
   .nf-tabela--lote .nf-col-acoes .nf-btn-mini{min-height:32px;padding:5px 10px;font-size:12.5px}
   .nf-lote-acoes .fi-btn{flex:1 1 100%}
+  .nf-filtros-topo .nf-menu-btn{flex:1 1 auto;justify-content:center}
 }

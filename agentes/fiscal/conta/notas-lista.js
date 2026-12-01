@@ -105,14 +105,20 @@
     var nf = window.noFiscal;
     var P = o.prefixo;
     function $(sufixo) { return document.getElementById(P + '-' + sufixo); }
-    var st = { carregado: false, pedido: 0, pagina: 1, dados: null, sel: {}, quantasSel: 0, baixando: false, atalho: PADRAO, espera: null };
+    var st = { carregado: false, pedido: 0, pagina: 1, dados: null, sel: {}, quantasSel: 0, baixando: false, atalho: PADRAO, espera: null, menu: null };
     var plural = function (n, um, muitos) { return n.toLocaleString('pt-BR') + ' ' + (n === 1 ? um : muitos); };
 
     /* ---------- barra de filtros, barra do lote e paginação ---------- */
     $('barra').innerHTML =
       '<form class="nf-filtros" id="' + P + '-form" novalidate>' +
-      '<div class="nf-campo nf-filtro-busca"><label for="' + P + '-busca">Buscar</label>' +
+      // Sempre à vista: a busca e dois botões. Filtros e download em lote abrem só quando a pessoa pede.
+      '<div class="nf-filtros-topo">' +
+      '<div class="nf-campo nf-filtro-busca"><label class="nf-so-leitor" for="' + P + '-busca">Buscar</label>' +
       '<input type="search" id="' + P + '-busca" maxlength="100" autocomplete="off" placeholder="' + nf.esc(o.placeholder) + '"></div>' +
+      '<button type="button" class="nf-menu-btn" id="' + P + '-abrir-filtros" aria-expanded="false" aria-controls="' + P + '-painel-filtros">Filtros</button>' +
+      '<button type="button" class="nf-menu-btn" id="' + P + '-abrir-lote" aria-expanded="false" aria-controls="' + P + '-lote">Baixar em lote</button>' +
+      '</div>' +
+      '<div class="nf-filtros-painel" id="' + P + '-painel-filtros" hidden>' +
       '<div class="nf-campo"><label for="' + P + '-empresa">Empresa</label><select id="' + P + '-empresa"><option value="">Todas as empresas</option></select></div>' +
       '<div class="nf-campo"><label for="' + P + '-situacao">Situação</label><select id="' + P + '-situacao"><option value="">Todas</option>' +
       o.situacoes.map(function (s) { return '<option value="' + s[0] + '">' + nf.esc(s[1]) + '</option>'; }).join('') + '</select></div>' +
@@ -120,7 +126,7 @@
       '<div class="nf-campo nf-filtro-data"><label for="' + P + '-ate">Até</label><input type="date" id="' + P + '-ate"></div>' +
       '<div class="nf-atalhos" role="group" aria-label="Atalhos de período">' +
       ATALHOS.map(function (a) { return '<button type="button" class="nf-chip" data-periodo="' + a[0] + '" aria-pressed="false">' + a[1] + '</button>'; }).join('') +
-      '</div></form>';
+      '</div></div></form>';
     $('lote').innerHTML =
       '<p class="nf-lote-resumo" id="' + P + '-resumo" aria-live="polite"></p>' +
       '<div class="nf-lote-acoes">' +
@@ -136,10 +142,30 @@
       '<span id="' + P + '-pag-texto"></span>' +
       '<button type="button" class="fi-btn fi-btn--borda nf-btn-mini" id="' + P + '-prox">Próxima</button>';
 
+    /* Os dois menus recolhidos: abrir um fecha o outro. */
+    function abrirMenu(qual) {
+      st.menu = st.menu === qual ? null : qual;
+      desenharMenus();
+    }
+    function desenharMenus() {
+      $('painel-filtros').hidden = st.menu !== 'filtros';
+      $('lote').hidden = st.menu !== 'lote';
+      $('abrir-filtros').setAttribute('aria-expanded', st.menu === 'filtros' ? 'true' : 'false');
+      $('abrir-lote').setAttribute('aria-expanded', st.menu === 'lote' ? 'true' : 'false');
+    }
+    /* O botão Filtros diz o período em uso e quantos outros filtros estão ligados, mesmo fechado. */
+    function rotuloDosFiltros() {
+      var de = $('de').value, ate = $('ate').value, nome = null;
+      ATALHOS.forEach(function (a) { if (a[0] === st.atalho) nome = a[1]; });
+      var per = nome || (de && ate ? (de === ate ? dataBR(de) : dataBR(de) + ' a ' + dataBR(ate)) : 'período');
+      var outros = ($('empresa').value ? 1 : 0) + ($('situacao').value ? 1 : 0);
+      $('abrir-filtros').textContent = 'Filtros · ' + per + (outros ? ' +' + outros : '');
+    }
     function marcarAtalho() {
       Array.prototype.forEach.call($('form').querySelectorAll('[data-periodo]'), function (b) {
         b.setAttribute('aria-pressed', b.getAttribute('data-periodo') === st.atalho ? 'true' : 'false');
       });
+      rotuloDosFiltros();
     }
     function aplicarAtalho(a) {
       var p = periodo(a);
@@ -185,6 +211,9 @@
       $('baixar-sel').textContent = 'Baixar ' + (st.quantasSel ? plural(st.quantasSel, 'selecionada', 'selecionadas') : 'selecionadas') + ' (.zip)';
       $('baixar-tudo').disabled = d.com_arquivo === 0 || st.baixando;
       $('baixar-tudo').textContent = 'Baixar tudo do período' + (d.com_arquivo ? ' (' + d.com_arquivo.toLocaleString('pt-BR') + ')' : '') + ' (.zip)';
+      // Com notas marcadas, o botão do menu avisa e ganha destaque: é ali que se baixa.
+      $('abrir-lote').textContent = 'Baixar em lote' + (st.quantasSel ? ' · ' + plural(st.quantasSel, 'selecionada', 'selecionadas') : '');
+      $('abrir-lote').classList.toggle('nf-menu-btn--ativo', st.quantasSel > 0);
     }
     /* A célula fixa da linha: caixa de seleção e os botões de baixar. */
     function celulaAcoes(id, temArquivo, rotulo, botoes) {
@@ -211,7 +240,7 @@
         : '';
       $('ant').disabled = d.pagina <= 1;
       $('prox').disabled = d.pagina >= paginas;
-      $('lote').hidden = d.total === 0;
+      rotuloDosFiltros();
       desenharSelecao();
       if (o.aoDesenhar) o.aoDesenhar(d);
     }
@@ -310,7 +339,9 @@
       clearTimeout(st.espera);
       st.espera = setTimeout(carregar, 350);
     });
-    ['empresa', 'situacao'].forEach(function (c) { $(c).addEventListener('change', function () { carregar(); }); });
+    ['empresa', 'situacao'].forEach(function (c) { $(c).addEventListener('change', function () { rotuloDosFiltros(); carregar(); }); });
+    $('abrir-filtros').addEventListener('click', function () { abrirMenu('filtros'); });
+    $('abrir-lote').addEventListener('click', function () { abrirMenu('lote'); });
     ['de', 'ate'].forEach(function (c) {
       $(c).addEventListener('change', function () { st.atalho = null; marcarAtalho(); carregar(); });
     });
@@ -362,6 +393,7 @@
           return '<option value="' + nf.esc(e.tenant_id) + '">' + nf.esc(e.nome) + '</option>';
         }).join('');
         sel.value = lista.some(function (e) { return e.tenant_id === antes; }) ? antes : '';
+        rotuloDosFiltros();
       },
       /* Outra conta entrou: volta ao estado inicial, sem as notas de antes. */
       invalidar: function () {
@@ -372,7 +404,7 @@
         document.getElementById(o.corpo).innerHTML = '';
         document.getElementById(o.rolagem).hidden = true;
         document.getElementById(o.vazio).hidden = true;
-        $('paginas').hidden = true; $('lote').hidden = true;
+        $('paginas').hidden = true; st.menu = null; desenharMenus();
         progresso('');
       }
     };

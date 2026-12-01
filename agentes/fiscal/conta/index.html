@@ -21,7 +21,7 @@
 <link rel="stylesheet" href="/shared/card-nav.css">
 <link rel="stylesheet" href="/shared/site-layout.css">
 <link rel="stylesheet" href="/agentes/fiscal/fiscal.css?v=8">
-<link rel="stylesheet" href="/agentes/fiscal/paginas.css?v=8">
+<link rel="stylesheet" href="/agentes/fiscal/paginas.css?v=9">
 <script src="/shared/card-nav.js" defer></script>
 </head>
 <body class="fi-body nf-body">
@@ -451,17 +451,16 @@
       <section class="nf-cartao" aria-labelledby="fa-rel-titulo">
         <p class="nf-passo">Relatórios</p>
         <h2 class="nf-h2" id="fa-rel-titulo">Notas de serviço (NFS-e)</h2>
-        <!-- Busca, empresa, situação e período: notas-lista.js desenha aqui. -->
+        <!-- Busca e os menus Filtros e Baixar em lote (.zip): notas-lista.js desenha aqui. -->
         <div id="fa-rel-barra"></div>
-        <dl class="nf-totais" id="fa-rel-totais">
+        <div class="nf-lote" id="fa-rel-lote" hidden></div>
+        <dl class="nf-totais nf-totais--linha" id="fa-rel-totais">
           <div><dt>Emitidas</dt><dd id="fa-rel-emitidas">—</dd></div>
           <div><dt>Valor emitido</dt><dd id="fa-rel-valor">—</dd></div>
           <div><dt>Recusadas</dt><dd id="fa-rel-recusadas">—</dd></div>
           <div><dt>Na fila</dt><dd id="fa-rel-fila">—</dd></div>
         </dl>
         <p class="nf-aviso" id="fa-aviso-rel" role="status" hidden></p>
-        <!-- Seleção e download em lote (.zip): notas-lista.js. -->
-        <div class="nf-lote" id="fa-rel-lote" hidden></div>
         <p class="nf-vazio nf-rel-vazio" id="fa-rel-vazio" hidden></p>
         <div class="nf-tabela-rolagem" id="fa-rel-rolagem" role="region" aria-labelledby="fa-rel-titulo" tabindex="0" hidden>
           <table class="nf-tabela nf-tabela--notas nf-tabela--lote" id="fa-tabela-notas">
@@ -664,11 +663,11 @@
       <section class="nf-cartao" aria-labelledby="fa-nfe-lista-titulo">
         <p class="nf-passo">Notas</p>
         <h2 class="nf-h2" id="fa-nfe-lista-titulo">NF-e emitidas</h2>
-        <!-- Busca, empresa, situação e período: notas-lista.js desenha aqui. -->
+        <!-- Busca e os menus Filtros e Baixar em lote (.zip): notas-lista.js desenha aqui. -->
         <div id="fa-nfel-barra"></div>
+        <div class="nf-lote" id="fa-nfel-lote" hidden></div>
         <div class="nf-acoes"><button type="button" class="fi-btn fi-btn--borda nf-btn-mini" id="fa-nfe-atualizar">Atualizar</button></div>
         <p class="nf-aviso" id="fa-aviso-nfel" role="status" hidden></p>
-        <div class="nf-lote" id="fa-nfel-lote" hidden></div>
         <p class="nf-vazio nf-rel-vazio" id="fa-nfe-vazio" hidden>Nenhuma NF-e ainda.</p>
         <div class="nf-tabela-rolagem" id="fa-nfe-rolagem" role="region" aria-labelledby="fa-nfe-lista-titulo" tabindex="0" hidden>
           <table class="nf-tabela nf-tabela--lote nf-tabela--nfe">
@@ -832,7 +831,7 @@
 <!-- site-footer:end -->
 <script src="/agentes/fiscal/config.js"></script>
 <script src="/agentes/fiscal/nofiscal.js?v=7"></script>
-<script src="/agentes/fiscal/conta/notas-lista.js?v=1"></script>
+<script src="/agentes/fiscal/conta/notas-lista.js?v=2"></script>
 <script src="/agentes/fiscal/conta/conta.js?v=18"></script>
 <script src="/agentes/fiscal/conta/nfe.js?v=4"></script>
 <script src="/agentes/fiscal/conta/nfe-avulsa.js?v=2"></script>

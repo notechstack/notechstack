@@ -397,6 +397,13 @@ test('Relatórios: totais, tabela com baixar na primeira coluna, entregas, PDF e
   const trinta = p.window.contaNotas.periodo('30');
   assert.deepEqual(p.rede.de('app:relatorio:listar')[0].corpo, { tipo: 'nfse', de: trinta.de, ate: trinta.ate, acao: 'listar', pagina: 1 });
   assert.equal(p.$('fa-rel-de').value, trinta.de);
+  // Filtros e lote ficam recolhidos; o botão diz o período em uso.
+  assert.equal(p.visivel('fa-rel-painel-filtros'), false);
+  assert.equal(p.visivel('fa-rel-lote'), false);
+  assert.equal(p.texto('fa-rel-abrir-filtros'), 'Filtros · Últimos 30 dias');
+  await p.clicar('fa-rel-abrir-filtros');
+  assert.equal(p.visivel('fa-rel-painel-filtros'), true);
+  assert.equal(p.$('fa-rel-abrir-filtros').getAttribute('aria-expanded'), 'true');
   assert.equal(p.$('fa-rel-form').querySelector('[data-periodo="30"]').getAttribute('aria-pressed'), 'true');
   assert.equal(p.$('fa-rel-empresa').options.length, 6, 'todas + as cinco empresas');
   assert.equal(p.texto('fa-rel-emitidas'), '1');
@@ -452,7 +459,11 @@ test('Relatórios: totais, tabela com baixar na primeira coluna, entregas, PDF e
   assert.deepEqual(p.rede.de('app:relatorio:listar').at(-1).corpo, { tipo: 'nfse', de: trinta.de, ate: trinta.ate, tenant_id: EMP_PRONTA, acao: 'listar', pagina: 1 });
   assert.match(p.texto('fa-rel-vazio'), /^Nenhuma nota de \d{2}\/\d{2}\/\d{4} a \d{2}\/\d{2}\/\d{4} com este filtro$/);
   assert.equal(p.visivel('fa-rel-rolagem'), false);
-  assert.equal(p.visivel('fa-rel-lote'), false);
+  assert.equal(p.texto('fa-rel-abrir-filtros'), 'Filtros · Últimos 30 dias +1');
+  // Abrir o lote fecha os filtros.
+  await p.clicar('fa-rel-abrir-lote');
+  assert.equal(p.visivel('fa-rel-lote'), true);
+  assert.equal(p.visivel('fa-rel-painel-filtros'), false);
   assert.deepEqual(p.erros, []);
 });
 
@@ -491,6 +502,7 @@ test('Relatórios: busca, situação, atalhos de período e datas livres vão ao
   await p.esvaziar(60);
   assert.deepEqual([ultimo().de, ultimo().ate], ['2026-11-23', '2026-11-30']);
   assert.equal(p.$('fa-rel-form').querySelectorAll('[aria-pressed="true"]').length, 0);
+  assert.equal(p.texto('fa-rel-abrir-filtros'), 'Filtros · 23/11/2026 a 30/11/2026 +1');
   // Período invertido não vai ao servidor.
   const antes = p.rede.de('app:relatorio:listar').length;
   p.$('fa-rel-de').value = '2026-12-05';
@@ -524,6 +536,9 @@ test('Relatórios: seleção, paginação e download em lote (.zip em partes, um
   for (const c of caixas().slice(0, 3)) { c.checked = true; c.dispatchEvent(new p.window.Event('change', { bubbles: true })); }
   await p.esvaziar();
   assert.equal(p.texto('fa-rel-resumo'), '51 notas no filtro, 5 com arquivo para baixar · 3 selecionadas');
+  assert.equal(p.texto('fa-rel-abrir-lote'), 'Baixar em lote · 3 selecionadas');
+  await p.clicar('fa-rel-abrir-lote');
+  assert.equal(p.visivel('fa-rel-baixar-sel'), true);
   assert.equal(p.$('fa-rel-todas').indeterminate, true);
   await p.clicar('fa-rel-prox');
   assert.equal(p.rede.de('app:relatorio:listar').at(-1).corpo.pagina, 2);
