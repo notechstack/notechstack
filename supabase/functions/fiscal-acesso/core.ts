@@ -5,21 +5,29 @@
 //   - 202 igual exista ou não a conta (não revela quem é cliente).
 //   - Contas do sistema (NO_ADMIN, MARKETING_AGENT): 202 sem envio.
 //   - Usuário novo nasce com app_metadata.role = 'FISCAL_CLIENT'; conta existente não é alterada.
-//   - Só o email_otp de generateLink vai no e-mail; o link mágico é descartado.
-//   - Limite: 3 por e-mail, 20 por IP, 300 no total, por hora (public.fiscal_acesso_preparar; só hashes).
+//   - O código é sorteado aqui e só o hash fica no banco (public.fiscal_acesso_novo_codigo). Cada pedido tem o
+//     seu código e os anteriores continuam valendo: várias pessoas do escritório entram na mesma conta ao mesmo
+//     tempo, cada uma com o seu código e a sua sessão (01/12/2026). Antes, o código era o OTP do GoTrue, que
+//     guarda um só por usuário: cada pedido novo invalidava o anterior.
+//   - Limite: 10 por e-mail, 20 por IP, 300 no total, por hora (public.fiscal_acesso_preparar; só hashes).
 // Verificar ({acao:'verificar', email, codigo}):
-//   - O código é conferido aqui (hash gravado no envio) antes do GoTrue: vencido, incorreto (5 tentativas)
-//     e esgotado são decididos do lado servidor; na 5ª errada o código é descartado no GoTrue.
-//   - Certo: a sessão vem do POST /auth/v1/verify {type:'email'} do GoTrue.
+//   - O código é conferido e reservado no banco (public.fiscal_acesso_usar_codigo): vencido, incorreto (5
+//     tentativas por e-mail), esgotado e já usado são decididos do lado servidor; uso único por pedido.
+//   - Certo: a sessão nova sai do GoTrue por um OTP de uso imediato (generateLink + POST /auth/v1/verify), que
+//     nunca sai daqui. Cada login é uma sessão própria; nenhuma derruba a outra (o GoTrue não revoga as demais).
 // Código fixo da demonstração (FISCAL_CODIGO_FIXO_DEMO): só vale com FISCAL_SITE_URL em localhost, para percorrer
-//   o cadastro com e-mail de teste. Gera um código novo no GoTrue e o confere na hora; nunca roda em produção.
+//   o cadastro com e-mail de teste. Nunca roda em produção.
 
 import { corsFiscal, json } from "../_shared/fiscal/cors.ts";
 import { emailCodigo, type Email } from "../_shared/fiscal/email.ts";
 import { chaveIp, ipDaBorda, sha256 } from "../_shared/fiscal/rede.ts";
 
 export type Preparo = { permitido: boolean; user_id: string | null; papel: string | null };
-export type Conferencia = { status: "correto" | "incorreto" | "esgotou" | "esgotado" | "vencido"; restantes?: number };
+export type Conferencia = {
+  status: "correto" | "incorreto" | "esgotou" | "esgotado" | "vencido";
+  id?: number;
+  restantes?: number;
+};
 export type Sessao = { access_token: string; refresh_token: string; expires_at: number };
 export type VerificacaoGoTrue = { ok: true; sessao: Sessao } | { ok: false };
 
@@ -27,14 +35,17 @@ export type AcessoDeps = {
   env: (k: string) => string | undefined;
   preparar: (email: string, chaveEmail: string, chaveIp: string) => Promise<Preparo>;
   criarUsuario: (email: string, appMetadata: Record<string, unknown>) => Promise<string>;
-  /** properties.email_otp de auth.admin.generateLink({type:'magiclink'}). */
-  gerarCodigo: (email: string) => Promise<string>;
   enviar: (para: string, email: Email) => Promise<string>;
-  registrarCodigo: (chaveEmail: string, codigoHash: string) => Promise<void>;
-  conferir: (chaveEmail: string, codigoHash: string, validadeS: number) => Promise<Conferencia>;
-  consumir: (chaveEmail: string) => Promise<void>;
-  /** Troca o código no GoTrue sem enviar e-mail (generateLink de novo, resultado jogado fora). */
-  descartarCodigo: (email: string) => Promise<void>;
+  /** Código de 6 dígitos para o e-mail; padrão: sorteio com crypto.getRandomValues. */
+  sortearCodigo?: () => string;
+  /** public.fiscal_acesso_novo_codigo: mais um código em aberto para o e-mail. */
+  novoCodigo: (chaveEmail: string, codigoHash: string) => Promise<void>;
+  /** public.fiscal_acesso_usar_codigo: confere e, se certo, reserva (uso único). */
+  usarCodigo: (chaveEmail: string, codigoHash: string, validadeS: number) => Promise<Conferencia>;
+  /** public.fiscal_acesso_devolver_codigo: desfaz a reserva quando o GoTrue falhou de forma passageira. */
+  devolverCodigo: (id: number) => Promise<void>;
+  /** properties.email_otp de auth.admin.generateLink({type:'magiclink'}): OTP de uso imediato, só para abrir a sessão. */
+  gerarCodigo: (email: string) => Promise<string>;
   /** POST /auth/v1/verify {type:'email', email, token}; 4xx → {ok:false}; rede ou 5xx → lança. */
   verificarNoGoTrue: (email: string, codigo: string) => Promise<VerificacaoGoTrue>;
   log?: (evento: string, detalhe?: Record<string, unknown>) => void;
@@ -43,7 +54,8 @@ export type AcessoDeps = {
 const PAPEIS_DO_SISTEMA = new Set(["NO_ADMIN", "MARKETING_AGENT"]);
 const RE_EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,24}$/i;
 const VALIDADE_PADRAO_S = 3600;
-const TENTATIVAS = 5;
+// Dois logins da mesma conta no mesmo instante trocam o OTP um do outro no GoTrue; quem perdeu tenta de novo.
+const TENTATIVAS_SESSAO = 3;
 
 const MSG: Record<string, string> = {
   email_invalido: "Confira o e-mail digitado.",
@@ -76,6 +88,22 @@ export function codigoFixoDaDemo(env: AcessoDeps["env"]): string | null {
 
 export async function hashDoCodigo(sal: string, email: string, codigo: string): Promise<string> {
   return await sha256(`${sal}:codigo:${email}:${codigo}`);
+}
+
+/** 6 dígitos uniformes (rejeita o resto da divisão para não enviesar). */
+export function sortearCodigo(): string {
+  const n = new Uint32Array(1);
+  do crypto.getRandomValues(n); while (n[0] >= 4294000000);
+  return String(n[0] % 1000000).padStart(6, "0");
+}
+
+/** Sessão nova do GoTrue para o e-mail: um OTP de uso imediato, conferido na hora. Rede ou 5xx → lança. */
+export async function abrirSessao(email: string, deps: AcessoDeps): Promise<VerificacaoGoTrue> {
+  for (let i = 0; i < TENTATIVAS_SESSAO; i++) {
+    const v = await deps.verificarNoGoTrue(email, await deps.gerarCodigo(email));
+    if (v.ok) return v;
+  }
+  return { ok: false };
 }
 
 export async function handle(req: Request, deps: AcessoDeps): Promise<Response> {
@@ -125,8 +153,8 @@ export async function handle(req: Request, deps: AcessoDeps): Promise<Response> 
       return json(202, { ok: true }, h);
     }
     if (!prep.user_id) await deps.criarUsuario(email, { role: "FISCAL_CLIENT" });
-    const codigo = await deps.gerarCodigo(email);
-    await deps.registrarCodigo(chaveEmail, await hashDoCodigo(sal, email, codigo));
+    const codigo = (deps.sortearCodigo ?? sortearCodigo)();
+    await deps.novoCodigo(chaveEmail, await hashDoCodigo(sal, email, codigo));
     await deps.enviar(email, emailCodigo(codigo));
   } catch (e) {
     log("fiscal_acesso_falhou", { codigo: e instanceof Error && /^[a-z_]{1,40}$/.test(e.message) ? e.message : "erro" });
@@ -150,17 +178,12 @@ async function verificar(
   if (codigo === codigoFixoDaDemo(deps.env)) {
     let v: VerificacaoGoTrue;
     try {
-      v = await deps.verificarNoGoTrue(email, await deps.gerarCodigo(email));
+      v = await abrirSessao(email, deps);
     } catch {
       log("fiscal_acesso_gotrue_indisponivel");
       return falha(503, "indisponivel", h);
     }
     if (!v.ok) return falha(422, "codigo_vencido", h);
-    try {
-      await deps.consumir(chaveEmail);
-    } catch {
-      log("fiscal_acesso_consumo_falhou");
-    }
     log("fiscal_acesso_codigo_fixo_demo");
     const { access_token, refresh_token, expires_at } = v.sessao;
     return json(200, { ok: true, access_token, refresh_token, expires_at }, h);
@@ -168,7 +191,7 @@ async function verificar(
 
   let c: Conferencia;
   try {
-    c = await deps.conferir(chaveEmail, await hashDoCodigo(sal, email, codigo), validade(deps.env));
+    c = await deps.usarCodigo(chaveEmail, await hashDoCodigo(sal, email, codigo), validade(deps.env));
   } catch {
     log("fiscal_acesso_banco_indisponivel");
     return falha(503, "indisponivel", h);
@@ -182,29 +205,28 @@ async function verificar(
     case "incorreto":
       return falha(422, "codigo_incorreto", h, { tentativas_restantes: c.restantes ?? 0 });
     case "esgotou":
-      // 5ª errada: o código também deixa de valer no GoTrue (sem e-mail novo).
-      try {
-        await deps.descartarCodigo(email);
-      } catch {
-        log("fiscal_acesso_descarte_falhou");
-      }
       log("fiscal_acesso_codigo_esgotado");
       return falha(422, "codigo_esgotado", h);
   }
 
   let v: VerificacaoGoTrue;
   try {
-    v = await deps.verificarNoGoTrue(email, codigo);
+    v = await abrirSessao(email, deps);
   } catch {
+    v = { ok: false };
+  }
+  if (!v.ok) {
+    // O código não foi gasto: a pessoa tenta de novo com ele.
     log("fiscal_acesso_gotrue_indisponivel");
+    if (typeof c.id === "number") {
+      try {
+        await deps.devolverCodigo(c.id);
+      } catch {
+        log("fiscal_acesso_devolucao_falhou");
+      }
+    }
     return falha(503, "indisponivel", h);
   }
-  try {
-    await deps.consumir(chaveEmail);
-  } catch {
-    log("fiscal_acesso_consumo_falhou");
-  }
-  if (!v.ok) return falha(422, "codigo_vencido", h);
   const { access_token, refresh_token, expires_at } = v.sessao;
   return json(200, { ok: true, access_token, refresh_token, expires_at }, h);
 }

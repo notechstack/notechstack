@@ -1,8 +1,10 @@
 // Provas de C5, C9 e C7s (.checks/agente-fiscal-v2.md, lote A).
 // C5 e C9: handler real de fiscal-acesso, limite pela public.fiscal_acesso_preparar no banco local
 // (service_role), GoTrue admin e Resend em dublê (o envio passa pelo enviarResend real).
-// C7s: verificar pela função, com o GoTrue local de verdade (rotas abertas do Kong: /otp e /verify;
-// código lido na caixa local) e a contagem em public.fiscal_acesso_conferir.
+// C7s: verificar pela função, com o GoTrue local de verdade (generateLink pelo admin local e /verify) e a
+// contagem em public.fiscal_acesso_usar_codigo.
+// Várias máquinas (01/12/2026): cada pedido tem o seu código; dois logins da mesma conta abrem duas sessões
+// que continuam válidas, e sair de uma (logout scope=local) não derruba a outra.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { handle, verificarGoTrue } from "../../supabase/functions/fiscal-acesso/core.ts";
@@ -11,11 +13,11 @@ import {
   abrirBancos,
   apagarUsuario,
   AUTH_LOCAL,
+  chaveServicoLocal,
   criarUsuario,
   emailAleatorio,
   funcoesDoBanco,
   ipAleatorio,
-  MAILPIT_LOCAL,
   sha256,
 } from "./banco.mjs";
 
@@ -29,7 +31,7 @@ test.after(async () => {
   for (const e of emails) {
     const chave = sha256(`${SAL}:email:${e}`);
     await bancos.dono.query("delete from public.fiscal_acesso_tentativas where chave_email = $1", [chave]);
-    await bancos.dono.query("delete from public.fiscal_acesso_codigos where chave_email = $1", [chave]);
+    await bancos.dono.query("delete from public.fiscal_acesso_codigos_pedidos where chave_email = $1", [chave]);
   }
   for (const ip of ips) await bancos.dono.query("delete from public.fiscal_acesso_tentativas where chave_ip = $1", [sha256(`${SAL}:ip:${ip}`)]);
   for (const id of usuarios) await apagarUsuario(bancos.dono, id);
@@ -54,7 +56,7 @@ function cenario({ env = {}, deps: extra = {} } = {}) {
     env: (k) => ({ FISCAL_ACESSO_SALT: SAL, ...env })[k],
     preparar: banco.preparar,
     criarUsuario: async (email, appMetadata) => { criados.push({ email, appMetadata }); return "novo"; },
-    gerarCodigo: async () => {
+    sortearCodigo: () => {
       const c = String(100000 + Math.floor(Math.random() * 900000));
       codigos.push(c);
       return c;
@@ -63,13 +65,13 @@ function cenario({ env = {}, deps: extra = {} } = {}) {
       apiUrl: (env.RESEND_API_URL || "https://api.resend.com").replace(/\/+$/, ""),
       apiKey: "re_teste", remetente: "nó.fiscal <notas@notechstack.com.br>", para, email, fetch: r.fetch,
     }),
-    registrarCodigo: async (chave, hash) => {
-      await bancos.servico.query("select public.fiscal_acesso_registrar_codigo($1, $2)", [chave, hash]);
+    novoCodigo: async (chave, hash) => {
+      await bancos.servico.query("select public.fiscal_acesso_novo_codigo($1, $2)", [chave, hash]);
     },
-    conferir: async (chave, hash, validade) =>
-      (await bancos.servico.query("select public.fiscal_acesso_conferir($1, $2, $3) as r", [chave, hash, validade])).rows[0].r,
-    consumir: async (chave) => { await bancos.servico.query("select public.fiscal_acesso_consumir($1)", [chave]); },
-    descartarCodigo: async () => {},
+    usarCodigo: async (chave, hash, validade) =>
+      (await bancos.servico.query("select public.fiscal_acesso_usar_codigo($1, $2, $3) as r", [chave, hash, validade])).rows[0].r,
+    devolverCodigo: async (id) => { await bancos.servico.query("select public.fiscal_acesso_devolver_codigo($1)", [id]); },
+    gerarCodigo: async () => { throw new Error("não usado"); },
     verificarNoGoTrue: async () => { throw new Error("não usado"); },
     log: () => {},
     ...extra,
@@ -137,15 +139,16 @@ test("código por e-mail: RESEND_API_URL troca só a base da Resend", async () =
   assert.equal(c.enviados[0].url, "http://localhost:3003/emails");
 });
 
-test("limite do código: o 4º pedido do mesmo e-mail na hora responde 429 sem envio", async () => {
+// Um escritório com várias máquinas pede vários códigos na mesma hora (01/12/2026: era 3, a 4ª máquina ficava de fora).
+test("limite do código: o 11º pedido do mesmo e-mail na hora responde 429 sem envio", async () => {
   const c = cenario();
   const email = emailAleatorio();
-  for (let i = 0; i < 3; i++) assert.equal((await pedir(c.deps, email, ipAleatorio())).status, 202);
-  const quarto = await pedir(c.deps, email, ipAleatorio());
-  assert.equal(quarto.status, 429);
-  assert.equal(quarto.body.ok, false);
-  assert.equal(quarto.body.motivo, "limite");
-  assert.equal(c.enviados.length, 3);
+  for (let i = 0; i < 10; i++) assert.equal((await pedir(c.deps, email, ipAleatorio())).status, 202, `pedido ${i + 1}`);
+  const decimoPrimeiro = await pedir(c.deps, email, ipAleatorio());
+  assert.equal(decimoPrimeiro.status, 429);
+  assert.equal(decimoPrimeiro.body.ok, false);
+  assert.equal(decimoPrimeiro.body.motivo, "limite");
+  assert.equal(c.enviados.length, 10);
 });
 
 test("limite do código: o 21º pedido do mesmo IP na hora responde 429 sem envio", async () => {
@@ -169,50 +172,42 @@ const postAuth = async (caminho, corpo) => {
   return { status: r.status, body: await r.json().catch(() => ({})) };
 };
 
-// Código emitido pelo GoTrue local (POST /otp, lido na caixa de entrada local), no lugar do
-// generateLink de produção, que exige a chave de serviço.
-async function codigoDoGoTrue(email) {
-  const r = await postAuth("/otp", { email, create_user: false });
-  assert.equal(r.status, 200, "GoTrue local emitiu o código");
-  for (let i = 0; i < 30; i++) {
-    const busca = await (await fetch(`${MAILPIT_LOCAL}/api/v1/search?query=${encodeURIComponent(`to:${email}`)}`)).json();
-    if (busca.messages?.length) {
-      const msg = await (await fetch(`${MAILPIT_LOCAL}/api/v1/message/${busca.messages[0].ID}`)).json();
-      const codigo = msg.Text.match(/code:\s*(\d{6})/)?.[1];
-      assert.ok(codigo, "código no e-mail local");
-      return codigo;
-    }
-    await new Promise((ok) => setTimeout(ok, 200));
-  }
-  throw new Error("código não chegou à caixa local");
+const postAdmin = async (caminho, corpo) => {
+  const chave = chaveServicoLocal();
+  const r = await fetch(`${AUTH_LOCAL}${caminho}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: chave, Authorization: `Bearer ${chave}` },
+    body: JSON.stringify(corpo),
+  });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+};
+
+// O generateLink do admin local, como o index.ts faz em produção: OTP de uso imediato para abrir a sessão.
+async function otpDoAdmin(email) {
+  const r = await postAdmin("/admin/generate_link", { type: "magiclink", email });
+  assert.equal(r.status, 200, "admin local gerou o link");
+  const otp = r.body.email_otp ?? r.body.properties?.email_otp;
+  assert.match(otp, /^\d{6}$/);
+  return otp;
 }
 
-// O handler real com o GoTrue local: emite, confere no banco e abre a sessão no /verify de verdade.
-// O descarte troca os tokens guardados pelo GoTrue, como o generateLink de produção faz.
+// O handler real com o GoTrue local: confere no banco e abre a sessão no /verify de verdade.
 function cenarioGoTrue() {
-  const descartes = [];
-  const c = cenario({
+  return cenario({
     deps: {
-      gerarCodigo: codigoDoGoTrue,
-      descartarCodigo: async (email) => {
-        descartes.push(email);
-        await bancos.dono.query(
-          "update auth.users set recovery_token = '', confirmation_token = '' where lower(email) = $1", [email]);
-        await bancos.dono.query(
-          "delete from auth.one_time_tokens where user_id = (select id from auth.users where lower(email) = $1)", [email]);
-      },
+      gerarCodigo: otpDoAdmin,
       verificarNoGoTrue: (email, codigo) => verificarGoTrue({ authUrl: AUTH_LOCAL, email, codigo }),
     },
   });
-  return { ...c, descartes };
 }
+
+const ultimoCodigo = (c) => c.enviados.at(-1).body.text.match(/\d{6}/)[0];
 
 async function usuarioComCodigo(c) {
   const u = await criarUsuario(bancos.dono);
   usuarios.push(u.id);
   assert.equal((await pedir(c.deps, u.email, ipAleatorio())).status, 202);
-  const codigo = c.enviados.at(-1).body.text.match(/\d{6}/)[0];
-  return { ...u, codigo };
+  return { ...u, codigo: ultimoCodigo(c) };
 }
 
 const verificar = (c, email, codigo) => pedir(c.deps, email, ipAleatorio(), { acao: "verificar", codigo });
@@ -245,7 +240,7 @@ test("código errado não abre sessão: código vencido responde 422 CODIGO_VENC
   const c = cenarioGoTrue();
   const u = await usuarioComCodigo(c);
   // Enviado há 2 h; a validade padrão é 1 h (a do OTP do GoTrue).
-  await bancos.dono.query("update public.fiscal_acesso_codigos set enviado_em = now() - interval '2 hours' where chave_email = $1", [
+  await bancos.dono.query("update public.fiscal_acesso_codigos_pedidos set enviado_em = now() - interval '2 hours' where chave_email = $1", [
     sha256(`${SAL}:email:${u.email}`),
   ]);
   const r = await verificar(c, u.email, u.codigo);
@@ -255,7 +250,7 @@ test("código errado não abre sessão: código vencido responde 422 CODIGO_VENC
   assert.equal("access_token" in r.body, false);
 });
 
-test("código errado não abre sessão: a 5ª tentativa errada responde 422 CODIGO_ESGOTADO e descarta o código", async () => {
+test("código errado não abre sessão: a 5ª tentativa errada responde 422 CODIGO_ESGOTADO", async () => {
   const c = cenarioGoTrue();
   const u = await usuarioComCodigo(c);
   for (let restantes = 4; restantes >= 1; restantes--) {
@@ -266,10 +261,10 @@ test("código errado não abre sessão: a 5ª tentativa errada responde 422 CODI
   assert.equal(quinta.status, 422);
   assert.equal(quinta.body.error_code, "CODIGO_ESGOTADO");
   assert.equal(quinta.body.mensagem, "Peça um código novo");
-  assert.deepEqual(c.descartes, [u.email]);
   assert.equal(c.enviados.length, 1, "nenhum e-mail novo enviado sozinho");
 
-  // Depois de esgotado, nem o código certo abre sessão: nem pela função, nem direto no GoTrue.
+  // Depois de esgotado, nem o código certo abre sessão: nem pela função, nem direto no GoTrue (o código do
+  // e-mail é só da nó, nunca um OTP do GoTrue).
   const certo = await verificar(c, u.email, u.codigo);
   assert.deepEqual([certo.status, certo.body.error_code], [422, "CODIGO_ESGOTADO"]);
   assert.equal("access_token" in certo.body, false);
@@ -282,6 +277,7 @@ test("código errado não abre sessão: GoTrue fora responde 503 e o código con
   let fora = true;
   const c = cenario({
     deps: {
+      gerarCodigo: async () => "654321",
       verificarNoGoTrue: async () => {
         if (fora) throw new Error("gotrue_transitorio");
         return { ok: true, sessao: { access_token: "a", refresh_token: "r", expires_at: 1 } };
@@ -301,7 +297,9 @@ test("código errado não abre sessão: GoTrue fora responde 503 e o código con
 test("código fixo da demo: abre sessão em localhost e não vale com o site de produção", async () => {
   const sessao = { access_token: "at", refresh_token: "rt", expires_at: 123 };
   const conferidos = [];
+  const gerados = [];
   const extra = {
+    gerarCodigo: async () => { const o = String(100000 + gerados.length); gerados.push(o); return o; },
     verificarNoGoTrue: async (email, codigo) => { conferidos.push(codigo); return { ok: true, sessao }; },
   };
   const local = cenario({ env: { FISCAL_CODIGO_FIXO_DEMO: "123456", FISCAL_SITE_URL: "http://localhost:3000" }, deps: extra });
@@ -309,12 +307,118 @@ test("código fixo da demo: abre sessão em localhost e não vale com o site de 
   const r = await pedir(local.deps, email, ipAleatorio(), { acao: "verificar", codigo: "123456" });
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { ok: true, ...sessao });
-  assert.deepEqual(conferidos, [local.codigos[0]], "a sessão sai de um código novo do GoTrue, não do fixo");
+  assert.deepEqual(conferidos, gerados, "a sessão sai de um código novo do GoTrue, não do fixo");
+  assert.equal(gerados.length, 1);
 
   for (const site of ["https://www.notechstack.com.br", "", "http://localhost.evil.com"]) {
     const prod = cenario({ env: { FISCAL_CODIGO_FIXO_DEMO: "123456", FISCAL_SITE_URL: site }, deps: extra });
     const p = await pedir(prod.deps, emailAleatorio(), ipAleatorio(), { acao: "verificar", codigo: "123456" });
     assert.notEqual(p.status, 200, `site ${site || "(vazio)"}`);
-    assert.equal(prod.codigos.length, 0, `site ${site || "(vazio)"}: nenhum código gerado`);
+    assert.equal(gerados.length, 1, `site ${site || "(vazio)"}: nenhuma sessão aberta`);
   }
+});
+
+// ---------------------------------------------------------------- Várias máquinas na mesma conta (01/12/2026)
+
+// Chamadas que o navegador faz com a sessão: quem é (GET /user), renovar e sair.
+async function comSessao(caminho, token, { metodo = "GET", corpo } = {}) {
+  const r = await fetch(`${AUTH_LOCAL}${caminho}`, {
+    method: metodo,
+    headers: { "Content-Type": "application/json", apikey: chaveServicoLocal(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: corpo === undefined ? undefined : JSON.stringify(corpo),
+  });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+}
+const quemSou = (s) => comSessao("/user", s.access_token);
+const renovar = (s) => comSessao("/token?grant_type=refresh_token", null, { metodo: "POST", corpo: { refresh_token: s.refresh_token } });
+// Como o painel sai (nofiscal.js sessao.sair): só esta sessão.
+const sair = (s) => comSessao("/logout?scope=local", s.access_token, { metodo: "POST" });
+
+async function duasMaquinas() {
+  const c = cenarioGoTrue();
+  const u = await criarUsuario(bancos.dono);
+  usuarios.push(u.id);
+  // Máquina A pede o código; antes de digitar, a máquina B pede outro. Os dois chegam na mesma caixa.
+  assert.equal((await pedir(c.deps, u.email, ipAleatorio())).status, 202);
+  const codigoA = ultimoCodigo(c);
+  assert.equal((await pedir(c.deps, u.email, ipAleatorio())).status, 202);
+  const codigoB = ultimoCodigo(c);
+  assert.notEqual(codigoA, codigoB);
+  return { c, u, codigoA, codigoB };
+}
+
+test("várias máquinas: dois pedidos seguidos, os dois códigos valem e abrem duas sessões que continuam válidas", async () => {
+  const { c, u, codigoA, codigoB } = await duasMaquinas();
+
+  // O código pedido primeiro continua valendo depois do segundo pedido (antes: CODIGO_INCORRETO).
+  const a = await verificar(c, u.email, codigoA);
+  assert.equal(a.status, 200, JSON.stringify(a.body));
+  const b = await verificar(c, u.email, codigoB);
+  assert.equal(b.status, 200, JSON.stringify(b.body));
+  assert.notEqual(a.body.refresh_token, b.body.refresh_token, "cada máquina com o seu token");
+
+  // Cada código é de uso único.
+  assert.equal((await verificar(c, u.email, codigoA)).body.error_code, "CODIGO_VENCIDO");
+
+  // As duas sessões seguem válidas e renovam, uma depois da outra.
+  for (const s of [a.body, b.body]) {
+    const eu = await quemSou(s);
+    assert.equal(eu.status, 200);
+    assert.equal(eu.body.id, u.id);
+  }
+  const a2 = await renovar(a.body);
+  assert.equal(a2.status, 200, "A renova");
+  const b2 = await renovar(b.body);
+  assert.equal(b2.status, 200, "B renova depois de A");
+  assert.equal((await quemSou(a2.body)).status, 200);
+  assert.equal((await quemSou(b2.body)).status, 200);
+});
+
+test("várias máquinas: sair de uma não derruba a outra", async () => {
+  const { c, u, codigoA, codigoB } = await duasMaquinas();
+  const a = (await verificar(c, u.email, codigoA)).body;
+  const b = (await verificar(c, u.email, codigoB)).body;
+
+  assert.equal((await sair(a)).status, 204);
+  assert.notEqual((await renovar(a)).status, 200, "A saiu: o refresh de A não vale mais");
+  assert.notEqual((await quemSou(a)).status, 200, "A saiu: o token de A não vale mais");
+
+  assert.equal((await quemSou(b)).status, 200, "B continua dentro");
+  const b2 = await renovar(b);
+  assert.equal(b2.status, 200, "B continua renovando");
+  assert.equal((await quemSou(b2.body)).status, 200);
+});
+
+test("várias máquinas: dois logins no mesmo instante, cada um com o seu código, abrem as duas sessões", async () => {
+  const { c, u, codigoA, codigoB } = await duasMaquinas();
+  // Os dois disputam o OTP de uso imediato do GoTrue (um generateLink troca o do outro); quem perde tenta de novo.
+  const [a, b] = await Promise.all([verificar(c, u.email, codigoA), verificar(c, u.email, codigoB)]);
+  assert.deepEqual([a.status, b.status], [200, 200], JSON.stringify([a.body, b.body]));
+  assert.equal((await quemSou(a.body)).status, 200);
+  assert.equal((await quemSou(b.body)).status, 200);
+});
+
+test("várias máquinas: o mesmo código conferido duas vezes ao mesmo tempo abre uma sessão só", async () => {
+  const c = cenarioGoTrue();
+  const u = await usuarioComCodigo(c);
+  const rs = await Promise.all([verificar(c, u.email, u.codigo), verificar(c, u.email, u.codigo)]);
+  assert.deepEqual(rs.map((r) => r.status).sort(), [200, 422]);
+  assert.equal(rs.find((r) => r.status === 422).body.error_code, "CODIGO_VENCIDO");
+});
+
+test("várias máquinas: as 5 tentativas erradas contam por e-mail, sobre todos os códigos em aberto", async () => {
+  const { c, u, codigoA, codigoB } = await duasMaquinas();
+  const errado = ["000000", "999999"].find((x) => x !== codigoA && x !== codigoB) ?? outro(outro(codigoA));
+  for (let restantes = 4; restantes >= 1; restantes--) {
+    const r = await verificar(c, u.email, errado);
+    assert.deepEqual([r.status, r.body.error_code, r.body.tentativas_restantes], [422, "CODIGO_INCORRETO", restantes]);
+  }
+  assert.equal((await verificar(c, u.email, errado)).body.error_code, "CODIGO_ESGOTADO");
+  for (const certo of [codigoA, codigoB]) {
+    const r = await verificar(c, u.email, certo);
+    assert.deepEqual([r.status, r.body.error_code], [422, "CODIGO_ESGOTADO"]);
+  }
+  // Um pedido novo volta a dar acesso.
+  assert.equal((await pedir(c.deps, u.email, ipAleatorio())).status, 202);
+  assert.equal((await verificar(c, u.email, ultimoCodigo(c))).status, 200);
 });

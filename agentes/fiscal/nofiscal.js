@@ -232,10 +232,22 @@
         body: JSON.stringify({ refresh_token: s.refresh_token })
       }).then(function (r) {
         return r.json().catch(function () { return null; }).then(function (j) {
-          if (!r.ok) { sessao.limpar(); return null; }
+          // Só um refresh recusado (sessão encerrada ou token inválido) desloga; limite (429) ou falha do
+          // GoTrue (5xx) não tiram ninguém da conta.
+          if (!r.ok) { if (r.status >= 400 && r.status < 500 && r.status !== 429) sessao.limpar(); return null; }
           return sessao.gravar(j);
         });
       }, function () { return null; });
+    },
+    /* Sai só deste navegador: encerra esta sessão no GoTrue (scope=local) e apaga a cópia local. Sem
+       scope, o /logout do GoTrue é global e derrubaria as outras máquinas da mesma conta. */
+    sair: function () {
+      var s = sessao.ler();
+      sessao.limpar();
+      if (!s) return Promise.resolve();
+      return fetch(SUPABASE + '/auth/v1/logout?scope=local', {
+        method: 'POST', headers: { apikey: CFG.anonKey || '', Authorization: 'Bearer ' + s.access_token }
+      }).then(function () {}, function () {});
     },
     /* Token válido por mais 60 s, renovando se preciso; null sem sessão. */
     token: function () {
@@ -291,12 +303,13 @@
       }, function () { return SEM_REDE; });
     }
     if (!opcoes.auth) return enviar(null);
+    // Renovação que falhou de forma passageira deixa a sessão guardada: responde "sem conexão", não "vencida".
     return sessao.token().then(function (t) {
-      if (!t) return avisarVencida(resposta(401, { ok: false, error_code: 'SEM_SESSAO' }));
+      if (!t) return sessao.ler() ? SEM_REDE : avisarVencida(resposta(401, { ok: false, error_code: 'SEM_SESSAO' }));
       return enviar(t).then(function (r) {
         if (r.status !== 401) return r;
         return sessao.renovar().then(function (n) {
-          if (!n) return avisarVencida(r);
+          if (!n) return sessao.ler() ? SEM_REDE : avisarVencida(r);
           return enviar(n.access_token).then(function (r2) { return r2.status === 401 ? avisarVencida(r2) : r2; });
         });
       });

@@ -1,6 +1,7 @@
 // Banco e GoTrue locais para as provas do lote A (.checks/agente-fiscal-v2.md). Molde:
 // tests/assinatura-fiscal/banco.mjs. Fixtures gravados como `postgres`; o código sob teste fala com o
 // banco só pelas funções `public.fiscal_*`, com o papel `service_role`, como as edge functions.
+import { execSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 
@@ -9,6 +10,17 @@ export const URL_DO_BANCO = process.env.NOFISCAL_TEST_DATABASE_URL ?? URL_PADRAO
 // Rotas abertas do Kong local (sem apikey) e a caixa de entrada local do GoTrue.
 export const AUTH_LOCAL = "http://127.0.0.1:54321/auth/v1";
 export const MAILPIT_LOCAL = "http://127.0.0.1:54324";
+
+// Chave de serviço do Supabase LOCAL (a do `supabase start`, não a de produção), para o admin do GoTrue local
+// (generateLink, como o fiscal-acesso faz em produção). NOFISCAL_TEST_SERVICE_KEY evita chamar a CLI.
+let chaveLocal = process.env.NOFISCAL_TEST_SERVICE_KEY ?? null;
+export function chaveServicoLocal() {
+  if (!chaveLocal) {
+    const saida = execSync("npx -y supabase@2 status -o json", { cwd: new URL("../..", import.meta.url), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    chaveLocal = JSON.parse(saida.slice(saida.indexOf("{"))).SERVICE_ROLE_KEY;
+  }
+  return chaveLocal;
+}
 
 function urlLocal(url) {
   const host = new URL(url).hostname;
