@@ -40,6 +40,13 @@ export type EmitirResultado =
   | { kind: 'authorized'; chaveAcesso: string; xmlDps: string; xmlNfse: string }
   | { kind: 'rejected'; code: string; message: string }
   | { kind: 'unavailable'; reason: string }
+  /**
+   * E0014 (já existe DPS com este Id) e a consulta por Id respondeu 404: a DPS existe na Sefin, mas não é
+   * visível para nós (outro sistema da empresa usou a série e o número; com procuração, o certificado do
+   * escritório não enxerga a nota de outro emissor). O motor decide se renumera: só quando sabe que nunca
+   * transmitiu este Id antes (ver `processClaimed`).
+   */
+  | { kind: 'dps_em_uso'; reason: string }
 
 export type ConsultaResultado =
   | { kind: 'found'; chaveAcesso: string; xmlNfse: string }
