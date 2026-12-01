@@ -61,6 +61,7 @@ import {
   type LoteLido,
 } from './agente/lote.js'
 import { normalizarEmail } from './agente/normalizacao.js'
+import { MAX_NOME_DO_MODELO, nomeDoModelo, previaDoCliente, salvarClienteDoPainel, type ClienteSalvo } from './agente/modelos-cliente.js'
 import { payloadDaNota } from './agente/notas.js'
 import { competenciaBr, lerCompetencia } from './competencia.js'
 import { lerInfoComplementar } from './info-complementar.js'
@@ -188,6 +189,11 @@ export type PedidoDoPainel = {
   exportacao?: Exportacao | null
   /** NBS da nota (só na exportação, onde é obrigatória, E0318). `null` = a da empresa ou a da tabela. */
   nbs?: string | null
+  /**
+   * Caixa "Salvar este cliente" (01/12/2026; agente/modelos-cliente.ts): o nome com que o cliente fica salvo, como no
+   * WhatsApp. Só com CPF/CNPJ: sem tomador e cliente no exterior nunca viram cliente salvo.
+   */
+  salvarCliente?: { nome: string } | null
 }
 
 export type CampoDoPainel =
@@ -210,6 +216,7 @@ export type CampoDoPainel =
   | 'exterior'
   | 'exportacao'
   | 'nbs'
+  | 'cliente_nome'
 
 export type LeituraDoPedido = { ok: true; pedido: PedidoDoPainel } | { ok: false; campo: CampoDoPainel; mensagem: string }
 
@@ -424,6 +431,14 @@ export function lerPedido(
   }
   if (!enderecoLido.ok) return falha('endereco', `Endereço do cliente: ${enderecoLido.erro}. Preencha CEP, rua, bairro e cidade, ou deixe tudo em branco.`)
 
+  // Salvar este cliente: só com CPF/CNPJ (a caixa nem aparece sem tomador ou no exterior; se vier, é ignorada).
+  let salvarCliente: { nome: string } | null = null
+  if (corpo.salvar_cliente === true && !semTomador && !exterior) {
+    const escrito = texto(corpo.cliente_nome)
+    if (escrito.length > MAX_NOME_DO_MODELO) return falha('cliente_nome', `O nome do cliente salvo vai até ${MAX_NOME_DO_MODELO} caracteres.`)
+    salvarCliente = { nome: nomeDoModelo(escrito, nome) }
+  }
+
   let retencao: RetencaoDoPedido | undefined
   if (!exterior && (typeof corpo.retem_iss === 'boolean' || typeof corpo.retem_inss === 'boolean')) {
     retencao = { iss: corpo.retem_iss === true, inss: corpo.retem_inss === true }
@@ -458,6 +473,7 @@ export function lerPedido(
       retencao,
       endereco: enderecoLido.endereco,
       ...(exterior ? { exterior, exportacao, nbs } : {}),
+      ...(salvarCliente ? { salvarCliente } : {}),
     },
   }
 }
@@ -576,14 +592,31 @@ async function modelos(ctx: Contexto, b: Record<string, unknown>): Promise<Respo
     codigo: string
     descricao: string
     valor_padrao: string | null
+    tomador_endereco: Record<string, string | null> | null
   }>(
     `select id, nome, tomador_documento as documento, tomador_nome as nome_tomador, tomador_email as email,
-            codigo_servico_nacional as codigo, descricao, valor_padrao::text as valor_padrao
+            codigo_servico_nacional as codigo, descricao, valor_padrao::text as valor_padrao, tomador_endereco
        from nofiscal.fiscal_models where tenant_id = $1
       order by lower(nome)`,
     [empresa.id],
   )
-  return json(200, { modelos: rows })
+  return json(200, { modelos: rows.map(({ tomador_endereco, ...m }) => ({ ...m, endereco: enderecoDoFormulario(tomador_endereco) })) })
+}
+
+/**
+ * O endereço salvo no modelo (`tomador_endereco`, o formato da importação) nos campos do formulário, com a cidade como
+ * "Campinas/SP"; incompleto (sem CEP, rua, bairro ou município) = `null`, e o formulário fica em branco.
+ */
+export function enderecoDoFormulario(e: Record<string, string | null> | null) {
+  if (!e || !e.cep || !e.logradouro || !e.bairro || !e.codigo_municipio) return null
+  return {
+    cep: e.cep,
+    logradouro: e.logradouro,
+    numero: e.numero ?? '',
+    complemento: e.complemento ?? '',
+    bairro: e.bairro,
+    municipio: rotuloMunicipio(e.codigo_municipio),
+  }
 }
 
 /** Conferir devolve o resumo; emitir confere de novo, barra pelo bloqueio e cria a nota (idempotente pela `chave`). */
@@ -640,7 +673,32 @@ async function avulsa(ctx: Contexto, b: Record<string, unknown>, emitir: boolean
       createOrGetInvoice(tx, emp.id, { external_id: `painel:${chave}`, payload: payload as unknown as InvoicePayload }),
     )
     logEvent('nofiscal.painel_avulsa_emitida', { tenant_id: emp.id, invoice_id: nota.id, status: nota.status })
-    return json(200, { invoice_id: nota.id, status: nota.status })
+    // Salvar este cliente: depois da nota, fora da transação dela (um erro aqui não desfaz a nota já na fila).
+    let cliente: ClienteSalvo | null = null
+    if (pedido.salvarCliente) {
+      try {
+        cliente = await salvarClienteDoPainel(ctx.db, {
+          tenantId: emp.id,
+          nome: pedido.salvarCliente.nome,
+          documento: pedido.documento,
+          nomeTomador: pedido.nome,
+          email: pedido.email,
+          codigo: pedido.codigo,
+          descricao: pedido.descricao,
+          invoiceId: nota.id,
+          agora: ctx.agora,
+          endereco: pedido.endereco ?? null,
+        })
+        logEvent('nofiscal.painel_cliente_salvo', { tenant_id: emp.id, model_id: cliente.id, acao: cliente.acao })
+      } catch (error) {
+        logEvent('nofiscal.painel_cliente_nao_salvo', { tenant_id: emp.id, error_name: error instanceof Error ? error.name : 'unknown' })
+      }
+    }
+    return json(200, {
+      invoice_id: nota.id,
+      status: nota.status,
+      ...(pedido.salvarCliente ? { cliente_salvo: cliente } : {}),
+    })
   }
 
   const avisos: string[] = []
@@ -657,6 +715,7 @@ async function avulsa(ctx: Contexto, b: Record<string, unknown>, emitir: boolean
   if (pedido.tomadorNaoInformado) {
     avisos.push('Nota sem tomador (Tomador/Adquirente não informado): sai sem CPF/CNPJ do cliente, sem retenção e não vira cliente salvo.')
   } else if (!pedido.email) avisos.push('Sem e-mail, o cliente não recebe a nota por e-mail. Ela fica em Relatórios.')
+  if (pedido.salvarCliente) avisos.push(await previaDoCliente(ctx.db, emp.id, pedido.documento, pedido.salvarCliente.nome))
   if (achado.consultaFalhou) avisos.push(AVISO_SEM_ENDERECO)
   if (pedido.locacao) avisos.push(...avisosDaLocacao(pedido.codigo, emp.regime ?? null))
 

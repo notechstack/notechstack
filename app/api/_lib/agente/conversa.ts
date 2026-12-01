@@ -66,6 +66,7 @@ import { registrarJanela } from './janela.js'
 import { motivoDoProblema, receberPlanilha, responderAoLote, tipoDaPlanilha } from './lote.js'
 import { MODELO_DA_PLANILHA, planoDeEscritorio, TEXTO_VER_NOTA } from './planos.js'
 import { tratarPedidoDeModelo } from './modelo-emissao.js'
+import { inserirModelo } from './modelos-cliente.js'
 import { tratarVerNota } from './ver-nota.js'
 import { dataBr, diaLocal, partesLocais } from './tempo.js'
 import { ehSairDaEscolha, lerEscolhaDeNota, listaDeOpcoes, type Candidata } from './escolher-nota.js'
@@ -1966,16 +1967,18 @@ async function escolherNota(ctx: Contexto, pedido: Pedido, texto: string): Promi
 async function salvarModelo(ctx: Contexto, pedido: Pedido): Promise<void> {
   const { tomador, servico, modelo_nome: nome } = pedido.conversa
   if (!tomador?.documento || !tomador.nome || !servico || !nome || !pedido.invoice_id) throw new Error('pedido sem dados de modelo')
-  const { rows } = await ctx.deps.db.query<{ id: string }>(
-    `insert into nofiscal.fiscal_models
-       (tenant_id, nome, tomador_documento, tomador_nome, tomador_email, codigo_servico_nacional, descricao,
-        created_from_invoice_id, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
-     on conflict (tenant_id, (lower(nome))) do nothing
-     returning id`,
-    [pedido.tenant_id, nome, tomador.documento, tomador.nome, tomador.email ?? null, servico.codigo, servico.descricao, pedido.invoice_id, ctx.agora],
-  )
-  if (rows[0]) {
+  const id = await inserirModelo(ctx.deps.db, {
+    tenantId: pedido.tenant_id,
+    nome,
+    documento: tomador.documento,
+    nomeTomador: tomador.nome,
+    email: tomador.email ?? null,
+    codigo: servico.codigo,
+    descricao: servico.descricao,
+    invoiceId: pedido.invoice_id,
+    agora: ctx.agora,
+  })
+  if (id) {
     await atualizarPedido(ctx.deps.db, pedido.id, null, pedido.conversa, ctx.agora)
     const emitente = pedido.conversa.emitente
     await responder(
