@@ -103,7 +103,7 @@ test("faixas por volume: cinco códigos, documentos por mês, empresas sem limit
   assert.equal(centavosDoCiclo("escritorio_1000", "anual"), 447300);
   assert.equal(centavosDoCiclo("escritorio_10000", "anual"), 1648020);
   const c = configuracaoPublica(ENV);
-  assert.deepEqual(c.planos.escritorio_1000, { valor_centavos: 49700, anual_centavos: 447300, empresas: 100000, notas: 1000 });
+  assert.deepEqual(c.planos.escritorio_1000, { valor_centavos: 49700, anual_centavos: 447300, semestral_centavos: 238560, empresas: 100000, notas: 1000 });
   assert.deepEqual(c.modulos, { segunda_nota_centavos: 19700, guias_centavos: 19700, juntos_centavos: 29700 });
 });
 

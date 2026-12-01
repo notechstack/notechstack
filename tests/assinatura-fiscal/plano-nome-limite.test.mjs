@@ -249,15 +249,15 @@ test("preparar_planos: sem o segredo do Vault, 401 e nenhuma chamada ao Pagar.me
   assert.equal(c.fetch.length, 0);
 });
 
-test("preparar_planos: os 35 planos automáticos nascem no Pagar.me com nome ≤ 64, sem nenhuma assinatura", async () => {
+test("preparar_planos: os 59 planos automáticos (35 + 24 semestrais) nascem no Pagar.me com nome ≤ 64, sem nenhuma assinatura", async () => {
   const { processarPrepararPlanos, planosAutomaticos } = await import("../../supabase/functions/assinatura-fiscal/core.ts");
-  assert.equal(planosAutomaticos().length, 35);
+  assert.equal(planosAutomaticos().length, 59);
   const { fetch, c, planos } = pagarme();
   const r = await processarPrepararPlanos({ acao: "preparar_planos" }, "certo", { env: ENV, fetch, segredoOk: async (s) => s === "certo" });
   assert.equal(r.http, 200, JSON.stringify(r.body));
-  assert.equal(Object.keys(r.body.planos).length, 35);
+  assert.equal(Object.keys(r.body.planos).length, 59);
   assert.deepEqual(r.body.falharam, []);
-  assert.equal(planos.length, 35);
+  assert.equal(planos.length, 59);
   assert.equal(c.fetch.filter((f) => new URL(f.url).pathname.endsWith("/subscriptions")).length, 0);
   // Segunda rodada: tudo achado, nada criado de novo.
   const antes = planos.length;

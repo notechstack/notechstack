@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  abrir, superficie, sessaoValida, estado, preencherEtapa1, preencherCartao, CODIGO_CERTO, ACEITE, TENANT
+  abrir, abrirNaEtapa, superficie, sessaoValida, estado, preencherEtapa1, preencherCartao, CODIGO_CERTO, ACEITE, TENANT
 } from './pagina-falsa.mjs';
 
 const CHECKOUT = {
@@ -140,4 +140,25 @@ test('escritório indisponível no servidor: avisa e não deixa pagar', async ()
   assert.equal(p.etapa(), 3);
   assert.match(p.texto('fc-aviso-3'), /Escritório ainda não está disponível/);
   assert.equal(p.$('fc-pagar').disabled, true);
+});
+
+// Depois da Black Friday (01/12/2026): o cupom de fundador guardado na aba (ou vindo de link antigo, ?cupom=FUNDADOR5)
+// não se aplica mais sozinho; o checkout segue no preço cheio com 7 dias grátis. Outro cupom guardado continua valendo.
+test('escritório: cupom de fundador guardado não se aplica sozinho; preço cheio e 7 dias grátis', async () => {
+  for (const [guardado, aplica] of [['FUNDADOR5', false], ['fundador20', false], ['PARCEIRO10', true]]) {
+    const p = await abrirNaEtapa('pagamento', {
+      estadoExtra: { plano: 'escritorio_5' },
+      aba: { 'nofiscal.cupom': guardado, 'nofiscal.tipo': 'escritorio' },
+      respostas: {
+        'GET assinatura-fiscal': () => ({ status: 200, corpo: CHECKOUT }),
+        'POST assinatura-fiscal': () => ({ status: 422, corpo: { ok: false, error_code: 'CUPOM_INVALIDO', mensagem: 'Cupom não encontrado. Confira o código.' } })
+      }
+    });
+    assert.equal(p.etapa(), 3, guardado);
+    const validacoes = p.rede.de('POST assinatura-fiscal').filter((v) => v.corpo.acao === 'validar_cupom');
+    assert.equal(validacoes.length, aplica ? 1 : 0, guardado);
+    if (!aplica) assert.equal(p.window.sessionStorage.getItem('nofiscal.cupom'), null, `${guardado} sai da aba`);
+    assert.equal(p.texto('fc-dias-cobranca'), '7 dias', guardado);
+    assert.match(p.texto('fc-plano-pagamento'), /R\$ 297\/mês · 7 dias grátis/, guardado);
+  }
 });

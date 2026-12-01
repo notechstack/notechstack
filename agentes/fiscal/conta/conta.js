@@ -126,6 +126,7 @@
     $('fa-plano-nome').textContent = plano.nome;
     $('fa-plano-notas').textContent = a && a.ciclo === 'anual'
       ? 'Até ' + plano.notas + ' · ' + nf.reais(plano.anual) + '/ano (anual)'
+      : a && a.ciclo === 'semestral' ? 'Até ' + plano.notas + ' · ' + nf.reais(plano.semestral) + '/semestre (semestral)'
       : 'Até ' + plano.notas + ' · ' + nf.reais(plano.centavos) + '/mês';
     var s = statusAssinatura(a);
     var pill = $('fa-status');
@@ -133,9 +134,9 @@
     pill.className = 'nf-status' + (s[1] ? ' nf-status--' + s[1] : '');
     var ativa = a && a.status !== 'cancelada';
     $('fa-trocar-plano').textContent = pro ? 'Mudar para o Inicial' : 'Mudar para o Pro';
-    // No anual a troca é com a equipe (fiscal-conta: TROCA_ANUAL_INDISPONIVEL).
-    $('fa-trocar-plano').hidden = !ativa || a.ciclo === 'anual';
-    $('fa-periodo-pago').textContent = a && a.ciclo === 'anual' ? 'do ano já pago' : 'do mês já pago';
+    // No anual e no semestral a troca é com a equipe (fiscal-conta: TROCA_ANUAL_INDISPONIVEL).
+    $('fa-trocar-plano').hidden = !ativa || a.ciclo === 'anual' || a.ciclo === 'semestral';
+    $('fa-periodo-pago').textContent = a && a.ciclo === 'anual' ? 'do ano já pago' : a && a.ciclo === 'semestral' ? 'do semestre já pago' : 'do mês já pago';
     $('fa-abrir-cartao').hidden = !ativa;
 
     $('fa-cert-titular').textContent = c && c.subject ? nf.titular(c.subject) : 'Nenhum certificado enviado';
@@ -607,7 +608,7 @@
     ]);
     var ativa = a && a.status !== 'cancelada';
     $('fa-trocar-plano').hidden = true;
-    $('fa-abrir-faixas').hidden = !ativa || !!a.cancelamento_agendado_para || a.ciclo === 'anual';
+    $('fa-abrir-faixas').hidden = !ativa || !!a.cancelamento_agendado_para || a.ciclo === 'anual' || a.ciclo === 'semestral';
     if ($('fa-abrir-faixas').hidden) $('fa-faixas').hidden = true;
     desenharFaixas(x);
     desenharEmpresas(x);

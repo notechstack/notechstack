@@ -57,6 +57,21 @@ const NOMES_ENV = [
   "PAGARME_PLANO_FISCAL_ESCRITORIO_10000_TESTE30_ID",
   "PAGARME_PLANO_FISCAL_ESCRITORIO_10000_ANUAL_ID",
   "PAGARME_PLANO_FISCAL_ESCRITORIO_10000_ANUAL_SEM_TESTE_ID",
+  // Semestral (01/12/2026): opcionais e hoje vazios. Sem o id, a funcao acha ou cria o plano (obterPlano).
+  "PAGARME_PLANO_FISCAL_INICIAL_SEMESTRAL_ID",
+  "PAGARME_PLANO_FISCAL_INICIAL_SEMESTRAL_SEM_TESTE_ID",
+  "PAGARME_PLANO_FISCAL_PRO_SEMESTRAL_ID",
+  "PAGARME_PLANO_FISCAL_PRO_SEMESTRAL_SEM_TESTE_ID",
+  "PAGARME_PLANO_FISCAL_ESCRITORIO_5_SEMESTRAL_ID",
+  "PAGARME_PLANO_FISCAL_ESCRITORIO_5_SEMESTRAL_SEM_TESTE_ID",
+  "PAGARME_PLANO_FISCAL_ESCRITORIO_20_SEMESTRAL_ID",
+  "PAGARME_PLANO_FISCAL_ESCRITORIO_20_SEMESTRAL_SEM_TESTE_ID",
+  "PAGARME_PLANO_FISCAL_ESCRITORIO_50_SEMESTRAL_ID",
+  "PAGARME_PLANO_FISCAL_ESCRITORIO_50_SEMESTRAL_SEM_TESTE_ID",
+  "PAGARME_PLANO_FISCAL_ESCRITORIO_1000_SEMESTRAL_ID",
+  "PAGARME_PLANO_FISCAL_ESCRITORIO_1000_SEMESTRAL_SEM_TESTE_ID",
+  "PAGARME_PLANO_FISCAL_ESCRITORIO_10000_SEMESTRAL_ID",
+  "PAGARME_PLANO_FISCAL_ESCRITORIO_10000_SEMESTRAL_SEM_TESTE_ID",
   "FISCAL_VENDA_ABERTA",
   "FISCAL_TRIAL_SALT",
   // Só em teste: manda a compra para a aba "Testar eventos" do Events Manager.
@@ -143,8 +158,8 @@ Deno.serve(async (request) => {
           p_subscription_id: l.subscription_id,
           p_status: l.status,
           p_aceite_texto: l.aceite_texto,
-          // Só no anual: o mensal segue chamando a assinatura antiga da função (p_ciclo tem padrão 'mensal').
-          ...(l.ciclo === "anual" ? { p_ciclo: l.ciclo } : {}),
+          // Só no anual e no semestral: o mensal segue chamando a assinatura antiga da função (p_ciclo tem padrão 'mensal').
+          ...(l.ciclo !== "mensal" ? { p_ciclo: l.ciclo } : {}),
         }) as { id?: string; status?: string; reconciliada?: boolean } | null;
         if (!data?.id) throw new Error("fiscal_registrar_assinatura_sem_id");
         log("info", "assinatura_fiscal_registrada", {

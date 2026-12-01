@@ -18,7 +18,7 @@ function abrirLp(caminho) {
   return { document: w.document, esvaziar: async () => { await new Promise((r) => setTimeout(r, 0)); } };
 }
 
-const CHECKOUT = { ok: true, venda_aberta: true, anual_disponivel: true, escritorio_disponivel: true, escritorio_anual_disponivel: true, public_key: 'pk_test_abc', aceite_texto: ACEITE, planos: {} };
+const CHECKOUT = { ok: true, venda_aberta: true, anual_disponivel: true, semestral_disponivel: true, escritorio_disponivel: true, escritorio_anual_disponivel: true, public_key: 'pk_test_abc', aceite_texto: ACEITE, planos: {} };
 
 function noPagamento(caminho, { plano = 'escritorio_1000', resposta = {} } = {}) {
   const rede = superficie({
@@ -113,7 +113,7 @@ test('Inicial e Pro no cadastro: sem caixas de módulo; NF-e e Guias do link sã
 });
 
 test('LP: o card do Escritório refaz preço, conta e link a cada caixa, faixa e ciclo', async () => {
-  const p = abrirLp('/agentes/fiscal/?fundador=off');
+  const p = abrirLp('/agentes/fiscal/');
   const d = p.document;
   const card = d.querySelector('.fi-plano[data-plano="escritorio"]');
   const ler = () => ({
@@ -149,25 +149,83 @@ test('LP: o card do Escritório refaz preço, conta e link a cada caixa, faixa e
   assert.equal(d.getElementById('fi-esc-zap').hidden, false);
 });
 
-test('LP na Black Friday: as cinco faixas com selo, preço de fundador e cupom no link; no anual, sem cupom', async () => {
+test('LP depois da Black Friday: as cinco faixas no preço cheio, 7 dias grátis e nenhum cupom no link', async () => {
   const p = abrirLp('/agentes/fiscal/');
-  if (Date.now() >= Date.parse('2026-12-01T00:00:00-03:00')) return; // a oferta saiu do ar: o teste de cima cobre o depois
   const card = p.document.querySelector('.fi-plano[data-plano="escritorio"]');
   const esperado = {
-    escritorio_5: ['R$ 247', '17% OFF', 'FUNDADOR5'], escritorio_1000: ['R$ 397', '20% OFF', 'FUNDADOR1000'], escritorio_20: ['R$ 647', '19% OFF', 'FUNDADOR20'],
-    escritorio_50: ['R$ 1.197', '20% OFF', 'FUNDADOR50'], escritorio_10000: ['R$ 1.997', '20% OFF', 'FUNDADOR10000'],
+    escritorio_5: 'R$ 297', escritorio_1000: 'R$ 497', escritorio_20: 'R$ 797', escritorio_50: 'R$ 1.497', escritorio_10000: 'R$ 2.497',
   };
-  for (const [faixa, [valor, selo, cupom]] of Object.entries(esperado)) {
+  for (const [faixa, valor] of Object.entries(esperado)) {
     card.querySelector(`[data-faixa="${faixa}"]`).click();
     await p.esvaziar(10);
     assert.equal(card.querySelector('[data-valor]').textContent, valor, faixa);
-    assert.equal(p.document.getElementById('fi-esc-ticket').hidden, false, faixa);
-    assert.equal(p.document.getElementById('fi-esc-ticket-off').textContent, selo, faixa);
-    assert.equal(card.querySelector('#fi-esc-cta').getAttribute('href'), `/agentes/fiscal/comecar/?tipo=escritorio&plano=${faixa}&cupom=${cupom}`);
-    assert.equal(card.querySelector('#fi-esc-cta').textContent, 'Testar 1 mês grátis');
+    assert.equal(card.querySelector('[data-de]').hidden, true, `${faixa}: sem preço riscado no mensal`);
+    assert.equal(card.querySelector('[data-depois]').textContent, '7 dias grátis', faixa);
+    assert.equal(card.querySelector('#fi-esc-cta').getAttribute('href'), `/agentes/fiscal/comecar/?tipo=escritorio&plano=${faixa}`);
+    assert.equal(card.querySelector('#fi-esc-cta').textContent, 'Testar 7 dias grátis');
   }
-  p.document.querySelector('.fi-ciclo-toggle [data-ciclo="anual"]').click();
+  assert.equal(p.document.getElementById('fi-esc-ticket'), null);
+  assert.equal(p.document.getElementById('fi-fundador'), null);
+});
+
+// Semestral (Lucca, 01/12/2026): 6 meses de uma vez, com 10% OFF no Inicial, 15% no Pro e 20% em todo o Escritório.
+test('LP no semestral: preço do mês no semestral, total do semestre, selo do desconto de cada plano e ciclo no link', async () => {
+  const p = abrirLp('/agentes/fiscal/');
+  const d = p.document;
+  const toggle = d.querySelector('.fi-ciclo-toggle [data-ciclo="semestral"]');
+  assert.ok(toggle, 'aba Semestral no seletor de ciclo');
+  assert.match(toggle.textContent, /até 20% OFF/);
+  toggle.click();
   await p.esvaziar(10);
-  assert.equal(p.document.getElementById('fi-esc-ticket').hidden, true);
-  assert.doesNotMatch(card.querySelector('#fi-esc-cta').getAttribute('href'), /cupom=/);
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+  const card = (plano) => d.querySelector(`.fi-plano[data-plano="${plano}"]`);
+  const valor = (plano) => card(plano).querySelector('[data-valor]').textContent;
+  const selo = (plano) => card(plano).querySelector('.fi-off').textContent;
+  assert.equal(valor('inicial'), 'R$ 44,10');
+  assert.equal(selo('inicial'), '10% OFF');
+  assert.equal(card('inicial').querySelector('[data-depois]').textContent, '7 dias grátis · R$ 264,60/semestre');
+  assert.equal(card('inicial').querySelector('a[data-plano]').getAttribute('href'), '/agentes/fiscal/comecar/?plano=inicial&ciclo=semestral');
+  assert.equal(valor('pro'), 'R$ 109,65');
+  assert.equal(selo('pro'), '15% OFF');
+  const esc = card('escritorio');
+  for (const [faixa, mes] of [['escritorio_5', 'R$ 237,60'], ['escritorio_1000', 'R$ 397,60'], ['escritorio_20', 'R$ 637,60'], ['escritorio_50', 'R$ 1.197,60'], ['escritorio_10000', 'R$ 1.997,60']]) {
+    esc.querySelector(`[data-faixa="${faixa}"]`).click();
+    await p.esvaziar(10);
+    assert.equal(valor('escritorio'), mes, faixa);
+    assert.equal(selo('escritorio'), '20% OFF', faixa);
+  }
+  // Com NF-e e Guias: o segundo tipo de nota entra no semestre com o desconto; o Guias fica à parte, por mês.
+  esc.querySelector('input[value="nfe"]').click(); await p.esvaziar(10);
+  esc.querySelector('input[value="guias"]').click(); await p.esvaziar(10);
+  assert.equal(valor('escritorio'), 'R$ 2.155,20'); // (2.497 + 197) × 6 × 0,8 ÷ 6
+  assert.equal(esc.querySelector('[data-conta]').textContent, 'Plano R$ 2.497 + NF-e R$ 197, com 20% OFF no semestral. Guias: + R$ 100/mês, cobrado à parte.');
+  assert.equal(esc.querySelector('[data-depois]').textContent, '7 dias grátis · R$ 12.931,20/semestre');
+  assert.match(esc.querySelector('#fi-esc-cta').getAttribute('href'), /plano=escritorio_10000&notas=nfse,nfe&guias=1&ciclo=semestral$/);
+  // Voltando ao anual, o selo volta ao desconto do anual da faixa.
+  d.querySelector('.fi-ciclo-toggle [data-ciclo="anual"]').click(); await p.esvaziar(10);
+  assert.equal(selo('escritorio'), '45% OFF');
+  assert.equal(selo('pro'), '20% OFF');
+});
+
+test('cadastro no semestral: 6 meses com o desconto, o Guias à parte, sem cupom e o ciclo no checkout', async () => {
+  const { p, rede } = await noPagamento('/agentes/fiscal/comecar/?tipo=escritorio&plano=escritorio_2000&ciclo=semestral&notas=nfse,nfe&guias=1', { plano: 'escritorio_20' });
+  // (797 + 197) × 6 = 5.964; 20% OFF = 4.771,20 por semestre; o Guias (R$ 100 com a NF-e) é cobrado por mês.
+  assert.deepEqual(resumo(p), [
+    'Plano Escritório 2.000 · 2.000 documentos/mêsR$ 797', 'NFS-eincluída', 'NF-e+ R$ 197', '6 mesesR$ 5.964',
+    'Desconto do semestral (20%)− R$ 1.192,80', 'TotalR$ 4.771,20/semestre', 'Guias, cobrado por mês em outra fatura+ R$ 100/mês',
+  ]);
+  assert.equal(p.texto('fc-plano-pagamento'), 'Plano Escritório 2.000 semestral · R$ 4.771,20/semestre (20% OFF) · 7 dias grátis');
+  assert.ok(!p.visivel('fc-cupom'), 'sem cupom no semestral');
+  assert.ok(p.visivel('fc-texto-anual'));
+  assert.match(p.texto('fc-texto-anual'), /semestral, essa cobrança é o semestre inteiro \(6 meses\)/);
+  await preencherCartao(p);
+  await p.marcar('fc-aceite');
+  await p.enviar('fc-form-3');
+  const [pedido] = rede.de('POST assinatura-fiscal').filter((v) => v.corpo.acao === undefined);
+  assert.equal(pedido.corpo.ciclo, 'semestral');
+  assert.equal(pedido.corpo.plano, 'escritorio_20');
+
+  // Pro no semestral: rótulo do semestre.
+  const pro = await abrir('/agentes/fiscal/comecar/?plano=pro&ciclo=semestral');
+  assert.equal(pro.texto('fc-plano'), 'Plano Pro semestral · R$ 657,90/semestre · 7 dias grátis');
 });

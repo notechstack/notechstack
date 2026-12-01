@@ -224,7 +224,9 @@
 .fi-ciclo-toggle button:focus-visible{outline:2px solid var(--fi-acento);outline-offset:2px}
 .fi-ciclo-toggle button span{padding:4px 8px;border-radius:999px;background:var(--fi-acento);color:var(--fi-texto);font-size:11.5px}
 .fi-ciclo-toggle+.fi-planos{margin-top:clamp(28px,3vw,36px)}
-/* o anual vale para Inicial, Pro e Escritório (13/11/2026); a Agência segue sob medida */
+/* três ciclos (mensal, semestral e anual, 01/12/2026): no celular os botões dividem a largura e o selo desce */
+@media (max-width:560px){.fi-ciclo-toggle{width:100%;max-width:420px}.fi-ciclo-toggle button{flex:1 1 0;flex-direction:column;justify-content:center;gap:5px;padding:9px 6px;font-size:13px;text-align:center}.fi-ciclo-toggle button span{font-size:10.5px;padding:3px 6px;white-space:nowrap}}
+/* o semestral e o anual valem para Inicial, Pro e Escritório; a Agência segue sob medida */
 .fi-planos-nota{margin:18px 0 0;text-align:center;font-size:12.5px;line-height:1.5;color:var(--fi-texto-sec)}
 
 /* ── Simples assim: ciclo em círculo (360°). Seis nós no anel; o arco âmbar carrega sem parar do topo até fechar a
@@ -405,12 +407,7 @@
 .fi-arq--pdf i{background:#E5484D}
 .fi-arq--xml i{background:#1D8348}
 
-/* ── Planos (v3): três cards; preço em evidência e, embaixo, o que cabe; Black Friday (fundador até 30/11/2026) ── */
-.fi-fundador{position:relative;width:min(100%,640px);margin:clamp(44px,5vw,60px) auto 0;padding-top:22px}
-.fi-fundador[hidden]{display:none}
-.fi-fundador-selo{position:absolute;top:-6px;left:50%;z-index:1;padding:11px 20px;border-radius:14px;background:var(--fi-erro);color:#fff;font:800 clamp(18px,2.4vw,24px)/1 var(--font-core,'Sora',sans-serif);letter-spacing:.03em;text-transform:uppercase;white-space:nowrap;transform:translateX(-50%) rotate(-3deg);box-shadow:var(--no-shadow-lg)}
-.fi-fundador-frente{position:relative;margin:0;padding:34px 22px 18px;border-radius:20px;background:var(--fi-texto);color:var(--no-osso);font-size:15px;line-height:1.5;text-align:center;text-wrap:balance;box-shadow:var(--no-shadow-lg)}
-.fi-fundador-frente b{color:var(--fi-acento)}
+/* ── Planos (v3): três cards; preço em evidência e, embaixo, o que cabe ── */
 .fi-ciclo-toggle button span{background:var(--fi-erro);color:#fff}
 @media(min-width:900px){.fi-planos--tres{grid-template-columns:repeat(3,minmax(0,1fr));max-width:1020px;margin-left:auto;margin-right:auto}}
 .fi-planos--teste .fi-plano{padding:26px 22px 22px;row-gap:14px;min-width:0}
@@ -425,13 +422,6 @@
 .fi-planos[data-ciclo="mensal"] [data-so-anual]{display:none}
 .fi-off{position:absolute;top:-14px;right:-10px;z-index:1;padding:9px 12px;border-radius:12px;background:var(--fi-erro);color:#fff;font:800 22px/1 var(--font-core,'Sora',sans-serif);letter-spacing:-.02em;transform:rotate(5deg);box-shadow:var(--no-shadow-card)}
 .fi-off[hidden]{display:none}
-/* selo da Black Friday no card do Escritório: o desconto da faixa, grande */
-.fi-plano-ticket{position:absolute;top:-30px;right:-10px;z-index:2;display:grid;justify-items:center;gap:3px;padding:10px 14px;border-radius:14px;background:var(--fi-erro);color:#fff;font:700 11px/1 var(--font-core,'Sora',sans-serif);letter-spacing:.05em;text-transform:uppercase;transform:rotate(5deg);box-shadow:var(--no-shadow-lg)}
-.fi-plano-ticket[hidden]{display:none}
-.fi-plano-ticket b{font-weight:800}
-.fi-plano-ticket span{font-size:24px;font-weight:800;letter-spacing:-.02em}
-.fi-plano-ticket small{font-size:10.5px;font-weight:600;opacity:.9}
-.fi-planos[data-fundador="on"][data-ciclo="mensal"] .fi-plano--fundador{border-color:var(--fi-erro)}
 .fi-faixas{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 14px}
 .fi-faixas button{min-width:34px;padding:6px 9px;border-radius:999px;border:1px solid var(--fi-borda);background:var(--fi-branco);color:var(--fi-texto-sec);font:700 12.5px/1 var(--font-core,'Sora',sans-serif);cursor:pointer}
 .fi-faixas button[aria-pressed="true"]{background:var(--fi-texto);border-color:var(--fi-texto);color:var(--fi-branco)}

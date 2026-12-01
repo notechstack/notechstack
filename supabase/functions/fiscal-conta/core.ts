@@ -197,9 +197,9 @@ export function ehCortesia(subscriptionId: string | null | undefined): boolean {
   return typeof subscriptionId === "string" && subscriptionId.startsWith("cortesia_");
 }
 
-/** Ciclo da assinatura no estado do banco: só "anual" muda alguma coisa. */
+/** Ciclo da assinatura no estado do banco: "anual" e "semestral" (01/12/2026) mudam alguma coisa; o resto é mensal. */
 export function cicloDaAssinatura(a: { ciclo?: string | null } | null | undefined): Ciclo {
-  return a && a.ciclo === "anual" ? "anual" : "mensal";
+  return a && (a.ciclo === "anual" || a.ciclo === "semestral") ? a.ciclo : "mensal";
 }
 
 /** Estado para a página (contrato E → B): sem ids do Pagar.me nem campos internos. */
@@ -561,8 +561,13 @@ export async function processarConta(metodo: string, body: unknown, deps: Deps):
     }
     // No anual o PUT do item só mudaria o preço da renovação, e a franquia mudaria na hora (ano pago
     // de Inicial com franquia Pro, ou Pro pago sem crédito). Até existir troca com proporcional: com a equipe.
-    if (cicloDaAssinatura(sub) === "anual") {
-      return erro(409, "TROCA_ANUAL_INDISPONIVEL", "No plano anual, a troca de plano é feita com a nó. Fale com a gente pelo WhatsApp.");
+    // O mesmo vale para o semestral (01/12/2026): o semestre já foi pago.
+    if (cicloDaAssinatura(sub) !== "mensal") {
+      return erro(
+        409,
+        "TROCA_ANUAL_INDISPONIVEL",
+        `No plano ${cicloDaAssinatura(sub)}, a troca de plano é feita com a nó. Fale com a gente pelo WhatsApp.`,
+      );
     }
     const itens = await chamar("fiscal_conta_plano_itens_falhou", "GET", `${caminhoAssinatura(sub.pagarme_subscription_id)}/items`);
     if (!itens || !itens.ok) return erro(502, "PAGARME_FALHOU", MSG_PAGARME);

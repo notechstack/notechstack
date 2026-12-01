@@ -19,14 +19,26 @@ export type PlanoEscritorio = "escritorio_5" | "escritorio_20" | "escritorio_50"
 export type TipoNota = "nfse" | "nfe";
 /** Todo plano que uma assinatura pode ter (o mesmo check de fiscal_subscriptions.plano). */
 export type PlanoAssinatura = CodigoPlano | PlanoEscritorio;
-/** Ciclo de cobrança (Lucca, 03/11/2026): anual = 12 mensalidades com 20% off, cobradas de uma vez. */
-export type Ciclo = "mensal" | "anual";
+/** Ciclo de cobrança (Lucca, 03/11/2026): anual = 12 mensalidades com desconto, cobradas de uma vez. Semestral (Lucca,
+    01/12/2026): 6 mensalidades com desconto (Inicial 10%, Pro 15%, Escritório 20%), cobradas de uma vez. */
+export type Ciclo = "mensal" | "semestral" | "anual";
 /** Teste do plano do Escritório no Pagar.me: 7 dias (o base), nenhum, ou 30 dias (cupom de fundador). */
-export type TesteDoEscritorio = "teste" | "sem_teste" | "teste30" | "anual" | "anual_sem_teste";
+export type TesteDoEscritorio =
+  | "teste"
+  | "sem_teste"
+  | "teste30"
+  | "semestral"
+  | "semestral_sem_teste"
+  | "anual"
+  | "anual_sem_teste";
 export type CodigoPlanoPagarme =
   | CodigoPlano
   | "inicial_sem_teste"
   | "pro_sem_teste"
+  | "inicial_semestral"
+  | "pro_semestral"
+  | "inicial_semestral_sem_teste"
+  | "pro_semestral_sem_teste"
   | "inicial_anual"
   | "pro_anual"
   | "inicial_anual_sem_teste"
@@ -34,6 +46,8 @@ export type CodigoPlanoPagarme =
   | PlanoEscritorio
   | `${PlanoEscritorio}_sem_teste`
   | `${PlanoEscritorio}_teste30`
+  | `${PlanoEscritorio}_semestral`
+  | `${PlanoEscritorio}_semestral_sem_teste`
   | `${PlanoEscritorio}_anual`
   | `${PlanoEscritorio}_anual_sem_teste`;
 export type Ambiente = "sandbox" | "producao";
@@ -124,6 +138,11 @@ function planosDoEscritorio(): Record<string, PlanoPagarme> {
     const anual = { nome, centavos: centavosAnuaisDoEscritorio(faixa), ciclo: "anual" as Ciclo };
     planos[`${faixa}_anual`] = { ...anual, comTeste: true, env: `${ESCRITORIO_ENV[faixa]}_ANUAL_ID` };
     planos[`${faixa}_anual_sem_teste`] = { ...anual, comTeste: false, env: `${ESCRITORIO_ENV[faixa]}_ANUAL_SEM_TESTE_ID` };
+    // Semestral do Escritório (Lucca, 01/12/2026): 6 mensalidades com 20% OFF, com e sem o teste de 7 dias. Sem id fixo:
+    // o checkout acha ou cria o plano no Pagar.me (obterPlano); o `env` só existe para o formato.
+    const semestral = { nome, centavos: centavosDoCiclo(faixa, "semestral"), ciclo: "semestral" as Ciclo };
+    planos[`${faixa}_semestral`] = { ...semestral, comTeste: true, env: `${ESCRITORIO_ENV[faixa]}_SEMESTRAL_ID` };
+    planos[`${faixa}_semestral_sem_teste`] = { ...semestral, comTeste: false, env: `${ESCRITORIO_ENV[faixa]}_SEMESTRAL_SEM_TESTE_ID` };
   }
   return planos;
 }
@@ -139,6 +158,21 @@ export const DESCONTO_ANUAL_ESCRITORIO: Record<PlanoEscritorio, number> = {
 export function centavosAnuaisDoEscritorio(faixa: PlanoEscritorio, duasNotas = false): number {
   const mensal = FAIXAS_ESCRITORIO[faixa].centavos + (duasNotas ? MODULO_SEGUNDA_NOTA : 0);
   return Math.round(mensal * 12 * (100 - DESCONTO_ANUAL_ESCRITORIO[faixa]) / 100);
+}
+
+/** Desconto do semestral (Lucca, 01/12/2026): Inicial 10%, Pro 15%, todas as faixas do Escritório 20%. */
+export const DESCONTO_SEMESTRAL: Record<PlanoAssinatura, number> = {
+  inicial: 10, pro: 15,
+  escritorio_5: 20, escritorio_1000: 20, escritorio_20: 20, escritorio_50: 20, escritorio_10000: 20,
+};
+const MENSAL_BASE: Record<CodigoPlano, number> = { inicial: 4900, pro: 12900 };
+
+/** Preço do semestre: 6 mensalidades do plano (com o segundo tipo de nota, no Escritório) com o desconto, em centavos. */
+export function centavosSemestrais(plano: PlanoAssinatura, duasNotas = false): number {
+  const mensal = planoDeEscritorio(plano)
+    ? FAIXAS_ESCRITORIO[plano].centavos + (duasNotas ? MODULO_SEGUNDA_NOTA : 0)
+    : MENSAL_BASE[plano];
+  return Math.round(mensal * 6 * (100 - DESCONTO_SEMESTRAL[plano]) / 100);
 }
 
 /** Preço do ano no anual: 12 mensalidades com o desconto, em centavos. */
@@ -191,20 +225,50 @@ export const PLANOS_PAGARME: Record<CodigoPlanoPagarme, PlanoPagarme> = {
     ciclo: "anual",
     env: "PAGARME_PLANO_FISCAL_PRO_ANUAL_SEM_TESTE_ID",
   },
+  // Semestral (01/12/2026): sem id fixo; o checkout acha ou cria o plano no Pagar.me (obterPlano).
+  inicial_semestral: {
+    nome: "Agente Fiscal Inicial",
+    centavos: centavosSemestrais("inicial"),
+    comTeste: true,
+    ciclo: "semestral",
+    env: "PAGARME_PLANO_FISCAL_INICIAL_SEMESTRAL_ID",
+  },
+  pro_semestral: {
+    nome: "Agente Fiscal Pro",
+    centavos: centavosSemestrais("pro"),
+    comTeste: true,
+    ciclo: "semestral",
+    env: "PAGARME_PLANO_FISCAL_PRO_SEMESTRAL_ID",
+  },
+  inicial_semestral_sem_teste: {
+    nome: "Agente Fiscal Inicial",
+    centavos: centavosSemestrais("inicial"),
+    comTeste: false,
+    ciclo: "semestral",
+    env: "PAGARME_PLANO_FISCAL_INICIAL_SEMESTRAL_SEM_TESTE_ID",
+  },
+  pro_semestral_sem_teste: {
+    nome: "Agente Fiscal Pro",
+    centavos: centavosSemestrais("pro"),
+    comTeste: false,
+    ciclo: "semestral",
+    env: "PAGARME_PLANO_FISCAL_PRO_SEMESTRAL_SEM_TESTE_ID",
+  },
   ...planosDoEscritorio(),
 } as Record<CodigoPlanoPagarme, PlanoPagarme>;
 
 /** Código do plano no Pagar.me para o par plano × ciclo × teste (Inicial e Pro; o Escritório usa codigoPagarmeEscritorio). */
 export function codigoPagarme(plano: CodigoPlano, ciclo: Ciclo, comTeste: boolean): CodigoPlanoPagarme {
-  return `${plano}${ciclo === "anual" ? "_anual" : ""}${comTeste ? "" : "_sem_teste"}` as CodigoPlanoPagarme;
+  return `${plano}${ciclo === "mensal" ? "" : `_${ciclo}`}${comTeste ? "" : "_sem_teste"}` as CodigoPlanoPagarme;
 }
 
 /** O que a assinatura cobra por ciclo, em centavos (sem cupom). `duasNotas`: NFS-e e NF-e no Escritório. */
 export function centavosDoCiclo(plano: PlanoAssinatura, ciclo: Ciclo, duasNotas = false): number {
+  if (ciclo === "semestral") return centavosSemestrais(plano, duasNotas);
   if (planoDeEscritorio(plano)) {
     return ciclo === "anual"
       ? centavosAnuaisDoEscritorio(plano, duasNotas)
-      : PLANOS_PAGARME[plano].centavos + (duasNotas ? MODULO_SEGUNDA_NOTA : 0);
+      : FAIXAS_ESCRITORIO[plano].centavos + (duasNotas ? MODULO_SEGUNDA_NOTA : 0);
   }
   return PLANOS_PAGARME[codigoPagarme(plano, ciclo, true)].centavos;
 }
@@ -246,13 +310,14 @@ export function corpoDoPlano(codigo: CodigoPlanoPagarme, duasNotas = false): Rec
   const p = faixa
     ? { ...base, nome: `${base.nome} com NFS-e e NF-e`, centavos: centavosDoCiclo(faixa, base.ciclo, true) }
     : base;
-  const nome = p.ciclo === "anual" ? `${p.nome} anual` : p.nome;
+  const nome = p.ciclo === "mensal" ? p.nome : `${p.nome} ${p.ciclo}`;
   const dias = p.diasDeTeste ?? DIAS_DE_TESTE;
   return {
     name: nomeQueCabe(!p.comTeste ? `${nome} (sem teste)` : dias !== DIAS_DE_TESTE ? `${nome} (teste de ${dias} dias)` : nome),
     description: `Assinatura ${nome} · nó tech stack`,
+    // Semestral: mensal de 6 em 6 meses (interval month, interval_count 6).
     interval: p.ciclo === "anual" ? "year" : "month",
-    interval_count: 1,
+    interval_count: p.ciclo === "semestral" ? 6 : 1,
     billing_type: "prepaid",
     payment_methods: ["credit_card"],
     installments: [1],
@@ -270,7 +335,9 @@ function ehOPlano(p: Record<string, unknown>, corpo: Record<string, unknown>): b
   const preco = obj(obj(itens[0]).pricing_scheme).price;
   const esperado = obj(obj((corpo.items as unknown[])[0]).pricing_scheme).price;
   return p.name === corpo.name && (p.status === undefined || p.status === "active")
-    && (p.interval === undefined || p.interval === corpo.interval) && (preco === undefined || preco === esperado);
+    && (p.interval === undefined || p.interval === corpo.interval)
+    && (p.interval_count === undefined || Number(p.interval_count) === corpo.interval_count)
+    && (preco === undefined || preco === esperado);
 }
 
 /**
@@ -391,23 +458,35 @@ export function configuracaoPublica(env: Record<string, string | undefined>): Re
   const faixa = (p: PlanoEscritorio) => ({
     valor_centavos: FAIXAS_ESCRITORIO[p].centavos,
     anual_centavos: centavosAnuaisDoEscritorio(p),
+    semestral_centavos: centavosSemestrais(p),
     empresas: FAIXAS_ESCRITORIO[p].empresas,
     notas: FAIXAS_ESCRITORIO[p].notas,
   });
   const escritorioAnualDisponivel = FAIXAS_COM_ID_FIXO.every((faixa) =>
     escritorioConfigurado(config, faixa, "anual")
   );
+  // Semestral (01/12/2026): sem id fixo; basta a chave do Pagar.me para achar ou criar o plano.
+  const semestralDisponivel = Boolean(config.secretKey);
   return {
     ok: true,
     venda_aberta: config.vendaAberta,
     escritorio_anual_disponivel: escritorioAnualDisponivel,
     anual_disponivel: anualDisponivel,
+    semestral_disponivel: semestralDisponivel,
     escritorio_disponivel: escritorioDisponivel,
     public_key: env.PAGARME_ASSINATURA_PUBLIC_KEY || "",
     aceite_texto: TEXTO_ACEITE_FISCAL,
     planos: {
-      inicial: { valor_centavos: PLANOS_PAGARME.inicial.centavos, anual_centavos: centavosDoCiclo("inicial", "anual") },
-      pro: { valor_centavos: PLANOS_PAGARME.pro.centavos, anual_centavos: centavosDoCiclo("pro", "anual") },
+      inicial: {
+        valor_centavos: PLANOS_PAGARME.inicial.centavos,
+        anual_centavos: centavosDoCiclo("inicial", "anual"),
+        semestral_centavos: centavosSemestrais("inicial"),
+      },
+      pro: {
+        valor_centavos: PLANOS_PAGARME.pro.centavos,
+        anual_centavos: centavosDoCiclo("pro", "anual"),
+        semestral_centavos: centavosSemestrais("pro"),
+      },
       escritorio_5: faixa("escritorio_5"),
       escritorio_1000: faixa("escritorio_1000"),
       escritorio_20: faixa("escritorio_20"),
@@ -422,7 +501,7 @@ export function configuracaoPublica(env: Record<string, string | undefined>): Re
 /** Os três planos da faixa (7 dias, sem teste e 30 dias) têm id no ambiente. */
 function escritorioConfigurado(config: Config, faixa: PlanoEscritorio, ciclo: Ciclo = "mensal"): boolean {
   // Faixas novas: o plano é achado ou criado na hora (obterPlano); basta a chave do Pagar.me.
-  if (!FAIXAS_COM_ID_FIXO.includes(faixa)) return Boolean(config.secretKey);
+  if (!FAIXAS_COM_ID_FIXO.includes(faixa) || ciclo === "semestral") return Boolean(config.secretKey);
   // Mensal: 7 dias, sem teste e 30 dias (fundador). Anual (13/11/2026): com e sem o teste de 7 dias.
   const testes: TesteDoEscritorio[] = ciclo === "anual" ? ["anual", "anual_sem_teste"] : ["teste", "sem_teste", "teste30"];
   return testes.every((t) =>
@@ -556,7 +635,7 @@ function recusaAnualDoEscritorio(_b: Record<string, unknown>): Resultado | null 
 /** Ciclo do pedido: ausente é mensal (páginas antigas); qualquer outro valor é inválido. */
 export function lerCiclo(valor: unknown): Ciclo | null {
   if (valor === undefined || valor === null || valor === "" || valor === "mensal") return "mensal";
-  return valor === "anual" ? "anual" : null;
+  return valor === "anual" || valor === "semestral" ? valor : null;
 }
 
 export function lerEndereco(valor: unknown): Endereco | null {
@@ -592,7 +671,7 @@ export function validarPedido(body: unknown): { ok: true; pedido: Pedido } | { o
   const plano = lerPlano(b.plano);
   if (!plano) return invalido(MSG_ESCOLHA_PLANO);
   const ciclo = lerCiclo(b.ciclo);
-  if (!ciclo) return invalido("Escolha a cobrança: mensal ou anual.");
+  if (!ciclo) return invalido("Escolha a cobrança: mensal, semestral ou anual.");
   const notas = lerNotas(b.notas, plano);
   if (!notas) return invalido(MSG_ESCOLHA_NOTAS);
   const guias = b.guias === true && planoDeEscritorio(plano);
@@ -701,7 +780,7 @@ const MSG_CUPOM: Record<string, string> = {
   CUPOM_PLANO: "Este cupom não vale para o plano escolhido.",
   CUPOM_JA_USADO: "Sua empresa já usou este cupom.",
   CUPOM_NAO_CORTESIA: "Este cupom não dispensa o pagamento. Informe o cartão.",
-  CUPOM_ANUAL: "O plano anual já tem desconto e não aceita cupom. Para usar o cupom, escolha o mensal.",
+  CUPOM_ANUAL: "Os planos semestral e anual já têm desconto e não aceitam cupom. Para usar o cupom, escolha o mensal.",
 };
 
 /** Código normalizado, null quando não veio, false quando veio fora do formato. */
@@ -788,7 +867,9 @@ function cupomPublico(cupom: CupomValido, plano: PlanoAssinatura, duasNotas = fa
 export type PlanoAutomatico = { codigo: CodigoPlanoPagarme; duasNotas: boolean };
 
 /** Todos os planos do Escritório que o checkout acharia ou criaria na hora: as faixas sem id fixo (1.000 e 10.000) com
-    um tipo de nota, e todas as faixas com NFS-e + NF-e; cada um nos cinco testes/ciclos. 35 planos (10 + 10 + 15). */
+    um tipo de nota, e todas as faixas com NFS-e + NF-e; cada um nos cinco testes/ciclos (35 planos, 10 + 10 + 15).
+    Mais o semestral (01/12/2026), que não tem id fixo em nenhum plano: Inicial e Pro, e todas as faixas com um e com dois
+    tipos de nota, com e sem teste (4 + 20). 59 planos. */
 export function planosAutomaticos(): PlanoAutomatico[] {
   const testes: TesteDoEscritorio[] = ["teste", "sem_teste", "teste30", "anual", "anual_sem_teste"];
   const lista: PlanoAutomatico[] = [];
@@ -796,6 +877,16 @@ export function planosAutomaticos(): PlanoAutomatico[] {
     for (const duasNotas of [false, true]) {
       if (!duasNotas && FAIXAS_COM_ID_FIXO.includes(faixa)) continue;
       for (const t of testes) lista.push({ codigo: codigoPagarmeEscritorio(faixa, t), duasNotas });
+    }
+  }
+  for (const p of ["inicial", "pro"] as CodigoPlano[]) {
+    for (const comTeste of [true, false]) lista.push({ codigo: codigoPagarme(p, "semestral", comTeste), duasNotas: false });
+  }
+  for (const faixa of Object.keys(FAIXAS_ESCRITORIO) as PlanoEscritorio[]) {
+    for (const duasNotas of [false, true]) {
+      for (const t of ["semestral", "semestral_sem_teste"] as TesteDoEscritorio[]) {
+        lista.push({ codigo: codigoPagarmeEscritorio(faixa, t), duasNotas });
+      }
     }
   }
   return lista;
@@ -961,7 +1052,7 @@ export async function processarCheckout(body: unknown, deps: Deps): Promise<Resu
       );
     };
     if (!escritorioConfigurado(config, escritorio, pedido.ciclo)) return indisponivel();
-    const anual = pedido.ciclo === "anual";
+    const ciclo = pedido.ciclo;
     // Id fixo dos secrets nas três faixas antigas com um só tipo de nota; nos outros casos (faixas de 1.000 e 10.000,
     // ou NFS-e + NF-e em qualquer faixa) o plano é achado ou criado no Pagar.me. Tudo antes de reivindicar o teste:
     // sem plano, nada é reivindicado nem cobrado.
@@ -972,8 +1063,10 @@ export async function processarCheckout(body: unknown, deps: Deps): Promise<Resu
       if (!id) falharam.push(`${codigo}${duasNotas ? "_duas_notas" : ""}`);
       return id;
     };
-    planoComTeste = await idDoPlano(codigoPagarmeEscritorio(escritorio, anual ? "anual" : "teste"));
-    planoSemTeste = await idDoPlano(codigoPagarmeEscritorio(escritorio, anual ? "anual_sem_teste" : "sem_teste"));
+    planoComTeste = await idDoPlano(codigoPagarmeEscritorio(escritorio, ciclo === "mensal" ? "teste" : ciclo));
+    planoSemTeste = await idDoPlano(
+      codigoPagarmeEscritorio(escritorio, ciclo === "mensal" ? "sem_teste" : `${ciclo}_sem_teste` as TesteDoEscritorio),
+    );
     const pedeTeste30 = cupom?.diasDeTeste === DIAS_DE_TESTE_DO_CUPOM;
     if (pedeTeste30) planoTeste30 = await idDoPlano(codigoPagarmeEscritorio(escritorio, "teste30"));
     if (!planoComTeste || !planoSemTeste || (pedeTeste30 && !planoTeste30)) {
@@ -999,8 +1092,14 @@ export async function processarCheckout(body: unknown, deps: Deps): Promise<Resu
     }
   } else {
     const plano = pedido.plano as CodigoPlano;
-    planoComTeste = config.planIds[codigoPagarme(plano, pedido.ciclo, true)];
-    planoSemTeste = config.planIds[codigoPagarme(plano, pedido.ciclo, false)];
+    if (pedido.ciclo === "semestral") {
+      // Semestral (01/12/2026): sem id fixo; acha ou cria no Pagar.me, como as faixas novas do Escritório.
+      planoComTeste = (await obterPlano(deps, config.apiUrl, headers, codigoPagarme(plano, "semestral", true), false, log)) || "";
+      planoSemTeste = (await obterPlano(deps, config.apiUrl, headers, codigoPagarme(plano, "semestral", false), false, log)) || "";
+    } else {
+      planoComTeste = config.planIds[codigoPagarme(plano, pedido.ciclo, true)];
+      planoSemTeste = config.planIds[codigoPagarme(plano, pedido.ciclo, false)];
+    }
     if (!planoComTeste || !planoSemTeste) {
       log("warn", "assinatura_fiscal_plano_indisponivel", { plano: pedido.plano, ciclo: pedido.ciclo });
       return erro(409, "PLANO_INDISPONIVEL", "Este plano não está disponível agora. Tente mais tarde.");
@@ -1019,17 +1118,19 @@ export async function processarCheckout(body: unknown, deps: Deps): Promise<Resu
   const reivindicou = await deps.reivindicarTeste(contexto.tenant_id, hashes);
   const comTeste = testeDoCupom || reivindicou;
   const diasDeTeste = testeDoCupom ? DIAS_DE_TESTE_DO_CUPOM : DIAS_DE_TESTE;
-  // Anual sem teste cobra o ano inteiro na hora: só com a confirmação explícita da página. Quando a
+  // Anual ou semestral sem teste cobra o período inteiro na hora: só com a confirmação explícita da página. Quando a
   // reivindicação falha nada é gravado em fiscal_trial_claims, então repetir com a confirmação é seguro.
-  if (!comTeste && pedido.ciclo === "anual" && b.confirmar_sem_teste !== true) {
-    log("info", "assinatura_fiscal_anual_sem_teste_confirmar", { plano: pedido.plano });
+  if (!comTeste && pedido.ciclo !== "mensal" && b.confirmar_sem_teste !== true) {
+    log("info", "assinatura_fiscal_anual_sem_teste_confirmar", { plano: pedido.plano, ciclo: pedido.ciclo });
     return {
       http: 409,
       body: {
         ok: false,
         error_code: "CONFIRMAR_SEM_TESTE",
-        mensagem: `${MSG_TESTE_JA_USADO}. No anual, o ano inteiro é cobrado agora.`,
-        valor_centavos: centavosDoCiclo(pedido.plano, "anual", duasNotas),
+        mensagem: `${MSG_TESTE_JA_USADO}. ${
+          pedido.ciclo === "anual" ? "No anual, o ano inteiro é cobrado agora." : "No semestral, os 6 meses são cobrados agora."
+        }`,
+        valor_centavos: centavosDoCiclo(pedido.plano, pedido.ciclo, duasNotas),
       },
     };
   }

@@ -1,8 +1,8 @@
 // Lucca, 13/11/2026 (v3): LP nova do nó.fiscal. (1) Uma seção por funcionalidade, com pouco texto, o aparelho sozinho e
 // o selo do plano, sem título solto antes delas; (2) três cards de planos (a Agência saiu), com o PREÇO em evidência e,
 // embaixo, o que cabe; (3) mensal ou anual (20% OFF) nos três; (4) Escritório com as faixas de 5, 20 e 50 empresas, o
-// "50+" sob medida (WhatsApp) e a Black Friday (condição de fundador, cupons FUNDADOR5/20/50, só no mensal) até
-// 30/11/2026, que some sozinha depois do prazo; (5) os valores batem com os do checkout (assinatura-fiscal/core.ts).
+// "50+" sob medida (WhatsApp); desde 01/12/2026, preço cheio e 7 dias grátis em todos (a condição de fundador da
+// Black Friday saiu da página); (5) os valores batem com os do checkout (assinatura-fiscal/core.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, statSync } from 'node:fs';
@@ -11,7 +11,6 @@ import vm from 'node:vm';
 import { abrirPagina, HTML, ler, repo, texto } from './pagina-falsa.mjs';
 
 const CORE = ler('supabase/functions/assinatura-fiscal/core.ts');
-const SQL = ler('scripts/pagarme-assinatura/cupons-fundador-escritorio.sql');
 const reais = (centavos) => 'R$ ' + (centavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: centavos % 100 ? 2 : 0 }).replace(/ /g, ' ');
 const secao = (id) => {
   const m = new RegExp(`<section\\b[^>]*id="${id}"[^>]*>([\\s\\S]*?)</section>`).exec(HTML);
@@ -145,7 +144,7 @@ test('Escritório: seis opções de volume com os códigos do servidor e três c
   assert.doesNotMatch(texto(s), /incluída/i, 'o tipo que vem no plano fica sem rótulo (Lucca, 23/11/2026)');
 });
 
-test('preços da página batem com o checkout: faixas, anual, segundo tipo de nota, Guias e cupons de fundador', async () => {
+test('preços da página batem com o checkout: faixas, anual, segundo tipo de nota, Guias e preço cheio', async () => {
   const core = await import('../../supabase/functions/assinatura-fiscal/core.ts');
   assert.deepEqual(Object.keys(P.FAIXAS).sort(), Object.keys(core.FAIXAS_ESCRITORIO).sort());
   assert.equal(P.MODULO, core.MODULO_SEGUNDA_NOTA);
@@ -161,6 +160,9 @@ test('preços da página batem com o checkout: faixas, anual, segundo tipo de no
       // O que a assinatura principal cobra: o mesmo número do servidor, no mês e no ano.
       assert.equal(P.calcular(faixa, { notas }).total, core.centavosDoCiclo(faixa, 'mensal', duas), `${faixa} mensal ${notas}`);
       assert.equal(P.calcular(faixa, { notas, ciclo: 'anual' }).total, core.centavosDoCiclo(faixa, 'anual', duas), `${faixa} anual ${notas}`);
+      // Semestral (01/12/2026): 6 meses com 20% OFF em todas as faixas, o mesmo número do servidor.
+      assert.equal(P.calcular(faixa, { notas, ciclo: 'semestral' }).total, core.centavosDoCiclo(faixa, 'semestral', duas), `${faixa} semestral ${notas}`);
+      assert.equal(P.calcular(faixa, { notas, ciclo: 'semestral' }).off, 20);
       // Guias: outra assinatura, R$ 197 por mês, ou R$ 100 com a NF-e (R$ 297 pelos dois).
       const comGuias = P.calcular(faixa, { notas, guias: true });
       assert.equal(comGuias.mensal, core.centavosDoCiclo(faixa, 'mensal', duas) + (duas ? core.MODULOS_JUNTOS - core.MODULO_SEGUNDA_NOTA : core.MODULO_GUIAS));
@@ -178,17 +180,19 @@ test('preços da página batem com o checkout: faixas, anual, segundo tipo de no
     assert.equal(c.mensal, centavos);
     assert.deepEqual(JSON.parse(JSON.stringify(c.escolha)), { notas: ['nfse'], guias: false });
     assert.equal(P.calcular(plano, { ciclo: 'anual' }).total, core.centavosDoCiclo(plano, 'anual'));
+    assert.equal(P.calcular(plano, { ciclo: 'semestral' }).total, core.centavosDoCiclo(plano, 'semestral'));
+    assert.equal(P.calcular(plano, { ciclo: 'semestral' }).off, core.DESCONTO_SEMESTRAL[plano]);
   }
-  // Fundador: o preço da página é o cheio menos o valor do cupom que está no banco (script das faixas antigas e
-  // migração das novas), e o cupom vale só na própria faixa.
+  // Desde 01/12/2026: preço cheio da tabela (Lucca). Nenhuma faixa guarda preço ou cupom de fundador, e pedir o
+  // fundador não muda nada.
+  const cheios = { escritorio_5: 29700, escritorio_1000: 49700, escritorio_20: 79700, escritorio_50: 149700, escritorio_10000: 249700 };
   for (const [faixa, f] of Object.entries(P.FAIXAS)) {
-    const linha = new RegExp(`\\('${f.cupom}', '[^']*', 'valor', (\\d+), 12, array\\['${faixa}'\\], 30, 20\\)`).exec(SQL + MIGRACAO);
-    assert.ok(linha, `${f.cupom} no banco, na faixa ${faixa}`);
-    assert.equal(f.fundador, f.centavos - Number(linha[1]), faixa);
+    assert.equal(f.centavos, cheios[faixa], faixa);
+    assert.equal(f.fundador, undefined, faixa);
+    assert.equal(f.cupom, undefined, faixa);
     const c = P.calcular(faixa, { fundador: true, notas: ['nfse', 'nfe'] });
-    assert.equal(c.mensal, f.fundador + 19700, 'o cupom vale só no preço do plano; o módulo entra cheio');
-    assert.equal(c.cupom, f.cupom);
-    assert.equal(P.calcular(faixa, { fundador: true, ciclo: 'anual' }).cupom, null, 'o anual não aceita cupom');
+    assert.equal(c.mensal, f.centavos + 19700, faixa);
+    assert.equal(c.cupom, undefined, faixa);
   }
   assert.match(MIGRACAO, /\('MODULOSJUNTOS', '[^']*', 'valor', 9700, null, array\['guias'\], null, null\)/);
   // Apelidos dos links (o volume no código) caem no código do servidor.
@@ -198,11 +202,13 @@ test('preços da página batem com o checkout: faixas, anual, segundo tipo de no
   assert.equal(P.faixa('pro'), null);
 });
 
-test('sem JS a página não anuncia a Black Friday: faixa e selo escondidos, preço cheio no HTML', () => {
-  assert.match(HTML, /<div class="fi-fundador" id="fi-fundador" hidden>/);
-  assert.match(HTML, /<span class="fi-plano-ticket" id="fi-esc-ticket" hidden>/);
+test('sem resto da Black Friday: nem faixa, selo, cupom ou 1º mês grátis; preço cheio e 7 dias grátis no HTML', () => {
+  assert.doesNotMatch(HTML, /Black Friday|fundador|1º mês grátis|1 mês grátis|até 30\/11/i);
+  const js = ler('agentes/fiscal/fiscal.js') + ler('agentes/fiscal/precos.js') + ler('agentes/fiscal/fiscal.css');
+  assert.doesNotMatch(js, /fundador|Black Friday|cupom=|fi-esc-ticket/i);
+  assert.equal(HTML.match(/Testar 7 dias grátis/g).length, 3);
   assert.match(HTML, /<s class="fi-preco-de" data-de hidden><\/s><b data-valor>R\$ 297<\/b>/);
-  assert.match(HTML, /id="fi-planos" data-ciclo="mensal" data-fundador="off"/);
+  assert.match(HTML, /id="fi-planos" data-ciclo="mensal">/);
   const css = ler('agentes/fiscal/fiscal.css');
   assert.match(css, /\.fi-planos\[data-ciclo="mensal"\] \[data-so-anual\]\{display:none\}/);
   // A página carrega a tabela de preços antes do script dos cards.
