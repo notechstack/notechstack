@@ -138,10 +138,10 @@
   function anual() { return st.ciclo === 'anual'; }
   /** Centavos que a assinatura cobra por ciclo (sem cupom), com os módulos marcados. */
   function centavosDoPlano() { return conta().total; }
-  /** Dias do teste grátis: 30 com o cupom de fundador do Escritório (dias_de_teste), 7 nos demais. */
+  /** Dias do teste grátis: 7 (todos os planos desde 01/12/2026); 30 só com cupom combinado à parte, no Escritório (dias_de_teste). */
   function diasDeTeste() { return st.cupom && st.cupom.dias_de_teste === 30 ? 30 : 7; }
   function nomeFaixa(p) { return 'Escritório ' + P.milhar(FAIXAS[p].notas); }
-  /** "1º mês grátis, depois R$ 247/mês no 1º ano" (FUNDADOR5); sem o teste de 30 dias, só o preço e o período. */
+  /** Cupom do Escritório com teste de 30 dias: "1º mês grátis, depois R$ X/mês no 1º ano"; sem ele, só o preço e o período. */
   function efeitoDoCupomEscritorio(c) {
     var periodo = c.ciclos === 12 ? ' no 1º ano' : c.ciclos ? ' nos ' + c.ciclos + (c.ciclos === 1 ? ' primeiro mês' : ' primeiros meses') : '';
     var preco = nf.reais(centavosDoPlano() - descontoDoCupom()) + '/mês' + periodo;
@@ -625,8 +625,10 @@
       if (medir) medir.checkoutIniciado(st.plano, valorAtual(), st.cupom && st.cupom.codigo, st.ciclo);
       $('fc-aceite-texto').textContent = r.dados.aceite_texto || '';
       atualizarPagar();
-      // Cupom vindo do link (?cupom=) ou guardado nesta aba: aplica sozinho.
+      // Cupom vindo do link (?cupom=) ou guardado nesta aba: aplica sozinho. Os de fundador da Black Friday (FUNDADOR*,
+      // até 30/11/2026) não se aplicam mais sozinhos: link antigo cai no preço cheio com 7 dias grátis.
       var guardado = new URLSearchParams(location.search).get('cupom') || nf.aba.ler(CUPOM_KEY);
+      if (guardado && /^FUNDADOR/i.test(guardado)) { nf.aba.apagar(CUPOM_KEY); guardado = null; }
       if (guardado && !st.cupom && !anual()) { $('fc-cupom-codigo').value = guardado; abrirCampoCupom(); aplicarCupom(); }
     });
   }
@@ -645,7 +647,7 @@
   function escritorioIndisponivel() { return !!(st.escritorio && st.checkout && st.checkout.escritorio_disponivel === false); }
 
   /* ---------- faixa do Escritório ---------- */
-  /* Trocar a faixa reaplica o cupom: os de fundador valem só na própria faixa (o servidor responde CUPOM_PLANO). */
+  /* Trocar a faixa reaplica o cupom: um cupom de faixa vale só na própria faixa (o servidor responde CUPOM_PLANO). */
   function trocarFaixa(ev) {
     var p = ev.target && ev.target.value;
     if (!FAIXAS[p] || p === st.plano) return;
@@ -668,7 +670,7 @@
     $('fc-cupom-abrir').hidden = true;
     if (c) {
       var efeito = c.cortesia ? 'assinatura sem cobrança, sem cartão'
-        // Escritório com o cupom de fundador: "1º mês grátis, depois R$ 247/mês no 1º ano".
+        // Escritório com cupom de teste de 30 dias: "1º mês grátis, depois R$ X/mês no 1º ano".
         : st.escritorio && c.dias_de_teste === 30 ? nf.esc(efeitoDoCupomEscritorio(c))
         : '<s>' + nf.esc(nf.reais(centavosDoPlano())) + '</s> ' + nf.esc(nf.reais(centavosDoPlano() - descontoDoCupom())) + '/mês' +
           (c.ciclos ? ' nos ' + c.ciclos + (c.ciclos === 1 ? ' primeiro mês' : ' primeiros meses') : '');

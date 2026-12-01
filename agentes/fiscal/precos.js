@@ -5,19 +5,19 @@
    Como o servidor cobra (supabase/functions/assinatura-fiscal/core.ts):
    - o segundo tipo de nota entra no próprio plano da assinatura; no anual, leva o desconto da faixa junto;
    - o Guias é uma segunda assinatura, sempre mensal (assinatura-fiscal-guias): no anual ele fica fora do total do ano e
-     aparece à parte, por mês;
-   - o cupom de fundador (Black Friday) vale só no preço do plano, no mensal.
+     aparece à parte, por mês.
+   Desde 01/12/2026 (Lucca): preço cheio desta tabela e 7 dias grátis em todos os planos.
    Códigos: os mesmos do servidor. As faixas de 500, 2.000 e 5.000 documentos guardam os códigos de quando a faixa era
    por empresas (escritorio_5/20/50); as de 1.000 e 10.000 nasceram com o volume no código. Os apelidos
    (escritorio_500/2000/5000) só existem para links: sempre viram o código do servidor. */
 (function () {
   'use strict';
   var FAIXAS = {
-    escritorio_5: { notas: 500, centavos: 29700, off: 25, fundador: 24700, cupom: 'FUNDADOR5' },
-    escritorio_1000: { notas: 1000, centavos: 49700, off: 25, fundador: 39700, cupom: 'FUNDADOR1000' },
-    escritorio_20: { notas: 2000, centavos: 79700, off: 30, fundador: 64700, cupom: 'FUNDADOR20' },
-    escritorio_50: { notas: 5000, centavos: 149700, off: 45, fundador: 119700, cupom: 'FUNDADOR50' },
-    escritorio_10000: { notas: 10000, centavos: 249700, off: 45, fundador: 199700, cupom: 'FUNDADOR10000' }
+    escritorio_5: { notas: 500, centavos: 29700, off: 25 },
+    escritorio_1000: { notas: 1000, centavos: 49700, off: 25 },
+    escritorio_20: { notas: 2000, centavos: 79700, off: 30 },
+    escritorio_50: { notas: 5000, centavos: 149700, off: 45 },
+    escritorio_10000: { notas: 10000, centavos: 249700, off: 45 }
   };
   var ORDEM = ['escritorio_5', 'escritorio_1000', 'escritorio_20', 'escritorio_50', 'escritorio_10000'];
   var APELIDOS = { escritorio_500: 'escritorio_5', escritorio_2000: 'escritorio_20', escritorio_5000: 'escritorio_50' };
@@ -57,8 +57,7 @@
     var p = esc ? FAIXAS[esc] : INDIVIDUAIS[codigo] || INDIVIDUAIS.inicial;
     var e = escolha(codigo, opcoes.notas, opcoes.guias);
     var anual = opcoes.ciclo === 'anual';
-    var usarFundador = !!(esc && opcoes.fundador && !anual && p.fundador);
-    var base = usarFundador ? p.fundador : p.centavos;
+    var base = p.centavos;
     var duasNotas = e.notas.length === 2;
     var juntos = duasNotas && e.guias;
     var guias = e.guias ? MODULO - (juntos ? 2 * MODULO - MODULOS_JUNTOS : 0) : 0; // R$ 197, ou R$ 100 com a NF-e
@@ -73,7 +72,7 @@
       faixa: esc, notasMes: p.notas, base: base, cheio: p.centavos, modulos: modulos, economia: economia,
       mensal: mensal, total: total, off: p.off, porMesNoAnual: anual ? Math.round(total / 12) : null,
       planoComNota: planoComNota, guiasAParte: anual ? guias : 0,
-      fundador: usarFundador, cupom: usarFundador ? p.cupom : null, incluida: e.notas[0], escolha: e
+      incluida: e.notas[0], escolha: e
     };
   }
 

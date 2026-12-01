@@ -224,20 +224,16 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
   <!-- ── Planos (Lucca, 23/11/2026, v4): três cards. O plano vende documentos por mês e, no Escritório, o cliente marca o que emite
        (NFS-e, NF-e e Guias): o primeiro tipo de nota vem no preço, o resto soma. Escritório: empresas
        ilimitadas, faixas de 500 a 10 mil documentos e "+10 mil" (sob medida, pelo WhatsApp). Mensal ou anual nos três.
-       Black Friday: condição de fundador do Escritório até 30/11/2026; fora do prazo ou sem JS, preço cheio.
+       Desde 01/12/2026: preço cheio da tabela e 7 dias grátis em todos os planos.
        Tabela e conta: precos.js. ── -->
   <section class="fi-secao fi-planos-sec" id="planos" aria-labelledby="fi-planos-titulo">
     <h2 class="fi-h2" id="fi-planos-titulo">Escolha o seu plano</h2>
     <p class="fi-sub fi-sub--centro">Todo plano começa com 7 dias grátis. No Escritório, você escolhe o volume e marca o que emite.</p>
-    <div class="fi-fundador" id="fi-fundador" hidden>
-      <span class="fi-fundador-selo">Black Friday</span>
-      <p class="fi-fundador-frente"><b>Fundador até 30/11.</b> No Escritório: 1º mês grátis e até 20% OFF no 1º ano. 20 vagas por faixa.</p>
-    </div>
     <div class="fi-ciclo-toggle" role="group" aria-label="Ciclo de cobrança">
       <button type="button" aria-pressed="true" data-ciclo="mensal">Mensal</button>
       <button type="button" aria-pressed="false" data-ciclo="anual">Anual <span>até 45% OFF</span></button>
     </div>
-    <ul class="fi-planos fi-planos--teste fi-planos--tres fi-reveal" id="fi-planos" data-ciclo="mensal" data-fundador="off">
+    <ul class="fi-planos fi-planos--teste fi-planos--tres fi-reveal" id="fi-planos" data-ciclo="mensal">
       <li class="fi-plano" data-plano="inicial">
         <div class="fi-plano-topo">
           <span class="fi-plano-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 12h6M9 16h6"/></svg></span>
@@ -279,8 +275,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           <li><a href="#fx-copias">Resumo no WhatsApp</a></li>
         </ul>
       </li>
-      <li class="fi-plano fi-plano--fundador" data-plano="escritorio">
-        <span class="fi-plano-ticket" id="fi-esc-ticket" hidden><b>Black Friday</b><span id="fi-esc-ticket-off">17% OFF</span><small>até 30/11</small></span>
+      <li class="fi-plano" data-plano="escritorio">
         <div class="fi-plano-topo">
           <span class="fi-plano-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-5h6v5"/><path d="M9 11h.01M15 11h.01M12 11h.01"/></svg></span>
           <h3>Escritório<small>Empresas ilimitadas</small></h3>

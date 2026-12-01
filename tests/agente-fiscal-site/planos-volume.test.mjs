@@ -113,7 +113,7 @@ test('Inicial e Pro no cadastro: sem caixas de módulo; NF-e e Guias do link sã
 });
 
 test('LP: o card do Escritório refaz preço, conta e link a cada caixa, faixa e ciclo', async () => {
-  const p = abrirLp('/agentes/fiscal/?fundador=off');
+  const p = abrirLp('/agentes/fiscal/');
   const d = p.document;
   const card = d.querySelector('.fi-plano[data-plano="escritorio"]');
   const ler = () => ({
@@ -149,25 +149,21 @@ test('LP: o card do Escritório refaz preço, conta e link a cada caixa, faixa e
   assert.equal(d.getElementById('fi-esc-zap').hidden, false);
 });
 
-test('LP na Black Friday: as cinco faixas com selo, preço de fundador e cupom no link; no anual, sem cupom', async () => {
+test('LP depois da Black Friday: as cinco faixas no preço cheio, 7 dias grátis e nenhum cupom no link', async () => {
   const p = abrirLp('/agentes/fiscal/');
-  if (Date.now() >= Date.parse('2026-12-01T00:00:00-03:00')) return; // a oferta saiu do ar: o teste de cima cobre o depois
   const card = p.document.querySelector('.fi-plano[data-plano="escritorio"]');
   const esperado = {
-    escritorio_5: ['R$ 247', '17% OFF', 'FUNDADOR5'], escritorio_1000: ['R$ 397', '20% OFF', 'FUNDADOR1000'], escritorio_20: ['R$ 647', '19% OFF', 'FUNDADOR20'],
-    escritorio_50: ['R$ 1.197', '20% OFF', 'FUNDADOR50'], escritorio_10000: ['R$ 1.997', '20% OFF', 'FUNDADOR10000'],
+    escritorio_5: 'R$ 297', escritorio_1000: 'R$ 497', escritorio_20: 'R$ 797', escritorio_50: 'R$ 1.497', escritorio_10000: 'R$ 2.497',
   };
-  for (const [faixa, [valor, selo, cupom]] of Object.entries(esperado)) {
+  for (const [faixa, valor] of Object.entries(esperado)) {
     card.querySelector(`[data-faixa="${faixa}"]`).click();
     await p.esvaziar(10);
     assert.equal(card.querySelector('[data-valor]').textContent, valor, faixa);
-    assert.equal(p.document.getElementById('fi-esc-ticket').hidden, false, faixa);
-    assert.equal(p.document.getElementById('fi-esc-ticket-off').textContent, selo, faixa);
-    assert.equal(card.querySelector('#fi-esc-cta').getAttribute('href'), `/agentes/fiscal/comecar/?tipo=escritorio&plano=${faixa}&cupom=${cupom}`);
-    assert.equal(card.querySelector('#fi-esc-cta').textContent, 'Testar 1 mês grátis');
+    assert.equal(card.querySelector('[data-de]').hidden, true, `${faixa}: sem preço riscado no mensal`);
+    assert.equal(card.querySelector('[data-depois]').textContent, '7 dias grátis', faixa);
+    assert.equal(card.querySelector('#fi-esc-cta').getAttribute('href'), `/agentes/fiscal/comecar/?tipo=escritorio&plano=${faixa}`);
+    assert.equal(card.querySelector('#fi-esc-cta').textContent, 'Testar 7 dias grátis');
   }
-  p.document.querySelector('.fi-ciclo-toggle [data-ciclo="anual"]').click();
-  await p.esvaziar(10);
-  assert.equal(p.document.getElementById('fi-esc-ticket').hidden, true);
-  assert.doesNotMatch(card.querySelector('#fi-esc-cta').getAttribute('href'), /cupom=/);
+  assert.equal(p.document.getElementById('fi-esc-ticket'), null);
+  assert.equal(p.document.getElementById('fi-fundador'), null);
 });

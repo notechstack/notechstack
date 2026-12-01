@@ -18,16 +18,12 @@
      Guias). O primeiro tipo de nota vem no preço; o resto soma (tabela e conta em precos.js). O Escritório escolhe os
      documentos por mês (500 a 10 mil; "+10 mil" é sob medida, pelo WhatsApp) e não tem mais limite de empresas.
      - Anual: desconto da faixa sobre o total, módulos incluídos; mostra o preço do mês no anual e o total do ano.
-     - Black Friday, só no mensal e até 30/11/2026: condição de fundador nas cinco faixas (17% a 20% OFF),
-       sobre o preço do plano; os módulos entram cheios. O cupom vai no link e o cadastro o aplica (?cupom=).
-     A escolha vai no link do cadastro (?notas=nfse,nfe&guias=1). Só em localhost: ?fundador=off mostra o depois. */
+     - Mensal: preço cheio da tabela (desde 01/12/2026, Lucca) e 7 dias grátis em todos os planos.
+     A escolha vai no link do cadastro (?notas=nfse,nfe&guias=1). */
   var P = window.noFiscalPrecos;
   var planos = document.getElementById('fi-planos');
   var cicloBtns = document.querySelectorAll('.fi-ciclo-toggle [data-ciclo]');
-  var FUNDADOR_ATE = Date.parse('2026-12-01T00:00:00-03:00');
   var SOB_MEDIDA = 'sob_medida';
-  var fundador = Date.now() < FUNDADOR_ATE;
-  if (isLocal && new URLSearchParams(location.search).get('fundador') === 'off') fundador = false;
   var faixaAtual = 'escritorio_5';
   function cicloAtual() { return planos.getAttribute('data-ciclo') === 'anual' ? 'anual' : 'mensal'; }
   function lerEscolha(card) {
@@ -53,7 +49,7 @@
       mostrar('.fi-modulos', !sobMedida);
     }
     if (sobMedida) {
-      mostrar('[data-de]', false); mostrar('[data-conta]', false); mostrar('#fi-esc-ticket', false); mostrar('#fi-esc-off', false);
+      mostrar('[data-de]', false); mostrar('[data-conta]', false); mostrar('#fi-esc-off', false);
       por('[data-valor]', 'Sob medida');
       por('[data-cabe]', 'Volume combinado');
       por('[data-depois]', 'Mais de 10 mil documentos por mês');
@@ -62,15 +58,14 @@
     var codigo = esc ? faixaAtual : tipo;
     var e = lerEscolha(card);
     var anual = cicloAtual() === 'anual';
-    var c = P.calcular(codigo, { notas: e.notas, guias: e.guias, ciclo: cicloAtual(), fundador: fundador });
+    var c = P.calcular(codigo, { notas: e.notas, guias: e.guias, ciclo: cicloAtual() });
     var precoModulo = '+' + P.reais(P.MODULO);
     Array.prototype.forEach.call(card.querySelectorAll('[data-tag]'), function (t) {
       t.textContent = t.getAttribute('data-tag') === c.incluida ? '' : precoModulo; // o tipo que vem no plano fica sem rótulo
     });
-    var cheioDoMes = c.cheio + (c.mensal - c.base);
     por('[data-valor]', P.reais(anual ? c.porMesNoAnual : c.mensal));
-    por('[data-de]', P.reais(anual ? c.planoComNota : cheioDoMes));
-    mostrar('[data-de]', anual || c.fundador);
+    por('[data-de]', P.reais(c.planoComNota));
+    mostrar('[data-de]', anual); // preço riscado só no anual (o desconto da faixa)
     // A conta: só aparece com módulo marcado, para o preço não mudar sem explicação.
     // No anual o Guias fica fora do ano: é outra assinatura, mensal, e aparece à parte.
     var conta = '';
@@ -85,21 +80,19 @@
     mostrar('[data-conta]', !!conta);
     por('[data-cabe]', P.milhar(c.notasMes) + (esc ? ' documentos por mês' : ' notas por mês'));
     var depois = q('[data-depois]');
-    if (depois) depois.innerHTML = anual ? '<b>7 dias grátis</b> · ' + P.reais(c.total) + '/ano' : c.fundador ? '<b>1º mês grátis</b> · preço do 1º ano' : '<b>7 dias grátis</b>';
+    if (depois) depois.innerHTML = anual ? '<b>7 dias grátis</b> · ' + P.reais(c.total) + '/ano' : '<b>7 dias grátis</b>';
     if (esc) {
       mostrar('#fi-esc-off', true); // no mensal o CSS o esconde ([data-so-anual])
       por('#fi-esc-off', c.off + '% OFF');
-      por('#fi-esc-ticket-off', Math.round((c.cheio - c.base) * 100 / c.cheio) + '% OFF');
-      mostrar('#fi-esc-ticket', c.fundador);
     }
     var cta = q('a[data-plano]');
     if (cta) {
-      cta.textContent = c.fundador ? 'Testar 1 mês grátis' : 'Testar 7 dias grátis';
+      cta.textContent = 'Testar 7 dias grátis';
       cta.setAttribute('data-plano', codigo);
       var notas = c.escolha.notas.join(',');
       cta.setAttribute('href', CADASTRO_URL + '?' + (esc ? 'tipo=escritorio&' : '') + 'plano=' + codigo +
         (notas !== 'nfse' ? '&notas=' + notas : '') + (c.escolha.guias ? '&guias=1' : '') +
-        (anual ? '&ciclo=anual' : c.cupom ? '&cupom=' + c.cupom : ''));
+        (anual ? '&ciclo=anual' : ''));
     }
   }
   function desenharPlanos() { Array.prototype.forEach.call(planos.querySelectorAll('.fi-plano'), desenharCard); }
@@ -112,9 +105,6 @@
     Array.prototype.forEach.call(cicloBtns, function (b) {
       b.addEventListener('click', function () { mudarCiclo(b.dataset.ciclo); });
     });
-    planos.setAttribute('data-fundador', fundador ? 'on' : 'off');
-    var faixaFundador = document.getElementById('fi-fundador');
-    if (faixaFundador) faixaFundador.hidden = !fundador;
     Array.prototype.forEach.call(planos.querySelectorAll('[data-faixa]'), function (b) {
       b.addEventListener('click', function () {
         var c = b.getAttribute('data-faixa');
