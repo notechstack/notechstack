@@ -1,5 +1,5 @@
 // /agentes/fiscal/conta/ no plano Escritório (.design/agente-fiscal-escritorio.md, "Painel do escritório"): as quatro
-// abas (#dados, #empresas, #emitir, #relatorios), as ações por empresa, a troca de faixa, o relatório do mês e o PDF da nota.
+// abas (#dados, #empresas, #emitir, #relatorios), as ações por empresa, a troca de faixa, as notas (busca, período, PDF/XML e .zip em lote).
 // Mesma página falsa de conta.test.mjs; a rota do PDF (binária) é respondida aqui, antes do dublê da Surface.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,12 +51,28 @@ const NOTAS = [
   }
 ];
 
-/** Dublê da Surface + a rota binária do PDF. */
+// Um .zip vazio (só o fim do diretório): o bastante para o painel juntar as partes.
+const ZIP_VAZIO = new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)]);
+/** Dublê da Surface + as rotas binárias: PDF e XML da nota e as partes do .zip (2 notas por parte). */
 function rede(respostas = {}) {
   const base = superficie({ 'fiscal-conta:estado': r(200, estadoEscritorio()), ...respostas });
   const pdfs = [];
+  const xmls = [];
+  const lotes = [];
   const fetch = async (url, init = {}) => {
     const u = new URL(String(url), ORIGEM);
+    if (u.pathname === '/agentes/fiscal/api/v1/fiscal/relatorio/' && u.searchParams.get('baixar') === 'xml') {
+      xmls.push({ url: u.href, headers: init.headers || {} });
+      return new Response('<NFSe/>', { status: 200, headers: { 'content-type': 'application/xml', 'content-disposition': 'attachment; filename="nfse-1467.xml"' } });
+    }
+    if (u.pathname === '/agentes/fiscal/api/v1/fiscal/relatorio/' && typeof init.body === 'string' && JSON.parse(init.body).acao === 'lote') {
+      const corpo = JSON.parse(init.body);
+      lotes.push(corpo);
+      const n = Math.min(2, corpo.ids.length);
+      return new Response(ZIP_VAZIO, {
+        status: 200, headers: { 'content-type': 'application/zip', 'x-lote-consumidos': String(n), 'x-lote-notas': String(n), 'x-lote-falhas': '0' }
+      });
+    }
     if (u.pathname === '/agentes/fiscal/api/v1/fiscal/nota-pdf/') {
       pdfs.push({ url: u.href, headers: init.headers || {} });
       return new Response(new Uint8Array([37, 80, 68, 70, 45]), {
@@ -65,7 +81,7 @@ function rede(respostas = {}) {
     }
     return base.fetch(url, init);
   };
-  return { ...base, fetch, pdfs };
+  return { ...base, fetch, pdfs, xmls, lotes };
 }
 
 async function painel(respostas, caminho = '/agentes/fiscal/conta/') {
@@ -356,20 +372,40 @@ test('procuração pendente e escritório sem A1', async () => {
   assert.equal(q.visivel('fa-emp-proc-passos'), false);
 });
 
-test('Relatórios: totais, tabela, entregas e PDF', async () => {
+/** Resposta de /v1/fiscal/relatorio `listar` com as notas dadas. */
+function listaDeNotas(c, notas, totais = {}) {
+  return {
+    status: 200,
+    corpo: {
+      tipo: 'nfse', de: c.de, ate: c.ate, pagina: c.pagina || 1, por_pagina: 50, total: totais.total ?? notas.length,
+      com_arquivo: totais.com_arquivo ?? notas.filter((n) => n.tem_pdf).length,
+      totais: { emitidas: 0, valor_emitido: 0, recusadas: 0, na_fila: 0, canceladas: 0, ...totais.cartoes }, notas
+    }
+  };
+}
+
+test('Relatórios: totais, tabela com baixar na primeira coluna, entregas, PDF e XML', async () => {
   const p = await painel({
-    'fiscal-conta:relatorio': (c) => ({
-      status: 200,
-      corpo: c.mes === mesAtual() && !c.tenant_id
-        ? { ok: true, mes: c.mes, tenant_id: null, totais: { emitidas: 1, valor_emitido: 1500.5, recusadas: 1, na_fila: 0, canceladas: 0 }, notas: NOTAS }
-        : { ok: true, mes: c.mes, tenant_id: c.tenant_id || null, totais: { emitidas: 0, valor_emitido: 0, recusadas: 0, na_fila: 0, canceladas: 0 }, notas: [] }
-    })
+    'app:relatorio:listar': (c) => (!c.tenant_id && !c.busca
+      ? listaDeNotas(c, NOTAS, { cartoes: { emitidas: 1, valor_emitido: '1500.50', recusadas: 1 } })
+      : listaDeNotas(c, []))
   });
-  assert.equal(p.rede.de('fiscal-conta:relatorio').length, 0, 'só carrega ao abrir a aba');
+  assert.equal(p.rede.de('app:relatorio:listar').length, 0, 'só carrega ao abrir a aba');
   await p.clicar('fa-aba-relatorios');
   assert.equal(p.window.location.hash, '#relatorios');
-  assert.deepEqual(p.rede.de('fiscal-conta:relatorio')[0].corpo, { acao: 'relatorio', mes: mesAtual() });
-  assert.equal(p.$('fa-rel-mes').value, mesAtual(), 'padrão: mês atual');
+  // Padrão: os últimos 30 dias (dias de São Paulo).
+  const trinta = p.window.contaNotas.periodo('30');
+  assert.deepEqual(p.rede.de('app:relatorio:listar')[0].corpo, { tipo: 'nfse', de: trinta.de, ate: trinta.ate, acao: 'listar', pagina: 1, por_pagina: 50 });
+  assert.equal(p.$('fa-rel-de').value, trinta.de);
+  // Filtros e lote ficam recolhidos; o botão diz o período em uso.
+  assert.equal(p.visivel('fa-rel-painel-filtros'), false);
+  assert.equal(p.visivel('fa-rel-lote'), false);
+  assert.equal(p.texto('fa-rel-abrir-filtros'), 'Filtros');
+  assert.equal(p.texto('fa-rel-resumo'), 'Últimos 30 dias · 2 notas');
+  await p.clicar('fa-rel-abrir-filtros');
+  assert.equal(p.visivel('fa-rel-painel-filtros'), true);
+  assert.equal(p.$('fa-rel-abrir-filtros').getAttribute('aria-expanded'), 'true');
+  assert.equal(p.$('fa-rel-form').querySelector('[data-periodo="30"]').getAttribute('aria-pressed'), 'true');
   assert.equal(p.$('fa-rel-empresa').options.length, 6, 'todas + as cinco empresas');
   assert.equal(p.texto('fa-rel-emitidas'), '1');
   assert.equal(p.texto('fa-rel-valor'), 'R$ 1.500,50');
@@ -378,18 +414,26 @@ test('Relatórios: totais, tabela, entregas e PDF', async () => {
 
   const linhas = [...p.$('fa-notas-linhas').querySelectorAll('tr')];
   assert.equal(linhas.length, 2);
-  const celulas = [...linhas[0].querySelectorAll('td')].map((td) => p.texto(td));
-  assert.equal(celulas[0], '04/11/2026');
-  assert.ok(celulas[1].startsWith('PADARIA BOA LTDA'));
-  assert.ok(celulas[2].startsWith('Tomador Um'));
-  assert.equal(celulas[3], 'Honorários contábeis');
-  assert.equal(celulas[4], '17.02.01');
-  assert.equal(celulas[5], '1.500,50');
-  assert.equal(celulas[6], 'Emitida');
-  assert.ok(celulas[7].includes('✓ fin@tomador.test e-mail · enviado'), celulas[7]);
-  assert.ok(celulas[7].includes('✗ (11) 99999-0000 WhatsApp · falhou'), celulas[7]);
+  const tds = [...linhas[0].querySelectorAll('td')];
+  const celulas = tds.map((td) => p.texto(td));
+  // Baixar é a primeira coluna (fixa): caixa de seleção, PDF e XML.
+  assert.ok(tds[0].classList.contains('nf-col-acoes'));
+  assert.equal(celulas[0], 'PDFXML');
+  assert.ok(tds[0].querySelector('input[type=checkbox][data-sel]'));
+  assert.equal(celulas[1], '04/11/2026');
+  assert.equal(celulas[2], '1467');
+  assert.ok(celulas[3].startsWith('PADARIA BOA LTDA'));
+  assert.ok(celulas[4].startsWith('Tomador Um'));
+  assert.equal(celulas[5], 'Honorários contábeis');
+  assert.equal(celulas[6], '17.02.01');
+  assert.equal(celulas[7], '1.500,50');
+  assert.equal(celulas[8], 'Emitida');
+  assert.ok(celulas[9].includes('✓ fin@tomador.test e-mail · enviado'), celulas[9]);
+  assert.ok(celulas[9].includes('✗ (11) 99999-0000 WhatsApp · falhou'), celulas[9]);
   assert.ok(p.texto(linhas[1]).includes('Recusada') && p.texto(linhas[1]).includes('E0712 código inválido'));
   assert.equal(linhas[1].querySelector('[data-pdf]'), null, 'recusada: sem PDF');
+  assert.equal(linhas[1].querySelector('[data-xml]'), null, 'recusada: sem XML');
+  assert.equal(linhas[1].querySelector('input[data-sel]').disabled, true, 'recusada: não dá para selecionar');
 
   // PDF: GET com a sessão e download com o nome que a rota manda.
   const criados = [];
@@ -403,15 +447,157 @@ test('Relatórios: totais, tabela, entregas e PDF', async () => {
   assert.equal(p.rede.pdfs[0].headers.Authorization, 'Bearer at-0');
   assert.equal(criados.length, 1);
   assert.deepEqual(cliques, [{ href: 'blob:nota', download: 'nfse-1467.pdf' }]);
+  // XML da mesma nota.
+  await p.clicar(linhas[0].querySelector('[data-xml]'));
+  assert.equal(p.rede.xmls[0].url, `${ORIGEM}/agentes/fiscal/api/v1/fiscal/relatorio/?baixar=xml&invoice_id=${NOTA}`);
+  assert.equal(p.rede.xmls[0].headers.Authorization, 'Bearer at-0');
+  assert.deepEqual(cliques.at(-1), { href: 'blob:nota', download: 'nfse-1467.xml' });
 
-  // Uma empresa e um mês sem notas.
+  // Uma empresa sem notas no período.
   p.$('fa-rel-empresa').value = EMP_PRONTA;
   p.$('fa-rel-empresa').dispatchEvent(new p.window.Event('change', { bubbles: true }));
   await p.esvaziar(60);
-  assert.deepEqual(p.rede.de('fiscal-conta:relatorio').at(-1).corpo, { acao: 'relatorio', mes: mesAtual(), tenant_id: EMP_PRONTA });
-  const nomeDoMes = p.$('fa-rel-mes').selectedOptions[0].textContent;
-  assert.equal(p.texto('fa-rel-vazio'), `Nenhuma nota em ${nomeDoMes}`);
+  assert.deepEqual(p.rede.de('app:relatorio:listar').at(-1).corpo, { tipo: 'nfse', de: trinta.de, ate: trinta.ate, tenant_id: EMP_PRONTA, acao: 'listar', pagina: 1, por_pagina: 50 });
+  assert.match(p.texto('fa-rel-vazio'), /^Nenhuma nota de \d{2}\/\d{2}\/\d{4} a \d{2}\/\d{2}\/\d{4} com este filtro$/);
   assert.equal(p.visivel('fa-rel-rolagem'), false);
+  // Fechado ou aberto, a linha de resumo diz o que a lista mostra.
+  assert.equal(p.texto('fa-rel-resumo'), 'Últimos 30 dias · PADARIA BOA LTDA · 0 notas');
+  assert.equal(p.$('fa-rel-abrir-lote').disabled, true, 'sem arquivo para baixar');
+  assert.deepEqual(p.erros, []);
+});
+
+test('Relatórios: busca, situação, atalhos de período e datas livres vão ao servidor', async () => {
+  const p = await painel({ 'app:relatorio:listar': (c) => listaDeNotas(c, NOTAS) }, '/agentes/fiscal/conta/#relatorios');
+  const ultimo = () => p.rede.de('app:relatorio:listar').at(-1).corpo;
+  // Busca: espera a pessoa parar de digitar; Enter manda na hora.
+  p.$('fa-rel-busca').value = '  11.444.777/0001-61 ';
+  await p.enviar('fa-rel-form');
+  assert.equal(ultimo().busca, '11.444.777/0001-61');
+  p.$('fa-rel-situacao').value = 'emitida';
+  p.$('fa-rel-situacao').dispatchEvent(new p.window.Event('change', { bubbles: true }));
+  await p.esvaziar(60);
+  assert.equal(ultimo().situacao, 'emitida');
+  assert.equal(ultimo().busca, '11.444.777/0001-61', 'os filtros somam');
+
+  for (const atalho of ['hoje', '7', 'mes', 'mes-passado']) {
+    await p.clicar(p.$('fa-rel-form').querySelector(`[data-periodo="${atalho}"]`));
+    const esperado = p.window.contaNotas.periodo(atalho);
+    assert.deepEqual([ultimo().de, ultimo().ate], [esperado.de, esperado.ate], atalho);
+    assert.equal(p.$('fa-rel-form').querySelectorAll('[aria-pressed="true"]').length, 1);
+  }
+  // As contas dos atalhos, com um "hoje" fixo.
+  const per = p.window.contaNotas.periodo;
+  assert.deepEqual({ ...per('hoje', '2026-12-01') }, { de: '2026-12-01', ate: '2026-12-01' });
+  assert.deepEqual({ ...per('7', '2026-12-01') }, { de: '2026-11-25', ate: '2026-12-01' });
+  assert.deepEqual({ ...per('30', '2026-12-01') }, { de: '2026-11-02', ate: '2026-12-01' });
+  assert.deepEqual({ ...per('mes', '2026-12-15') }, { de: '2026-12-01', ate: '2026-12-15' });
+  assert.deepEqual({ ...per('mes-passado', '2026-03-10') }, { de: '2026-02-01', ate: '2026-02-28' });
+  assert.deepEqual({ ...per('mes-passado', '2027-01-05') }, { de: '2026-12-01', ate: '2026-12-31' });
+
+  // Período livre (ex.: os últimos 8 dias): nenhum atalho fica marcado.
+  p.$('fa-rel-de').value = '2026-11-23';
+  p.$('fa-rel-ate').value = '2026-11-30';
+  p.$('fa-rel-ate').dispatchEvent(new p.window.Event('change', { bubbles: true }));
+  await p.esvaziar(60);
+  assert.deepEqual([ultimo().de, ultimo().ate], ['2026-11-23', '2026-11-30']);
+  assert.equal(p.$('fa-rel-form').querySelectorAll('[aria-pressed="true"]').length, 0);
+  assert.equal(p.texto('fa-rel-resumo'), '23/11/2026 a 30/11/2026 · Emitidas · 2 notas');
+  // Período invertido não vai ao servidor.
+  const antes = p.rede.de('app:relatorio:listar').length;
+  p.$('fa-rel-de').value = '2026-12-05';
+  p.$('fa-rel-de').dispatchEvent(new p.window.Event('change', { bubbles: true }));
+  await p.esvaziar(60);
+  assert.equal(p.rede.de('app:relatorio:listar').length, antes);
+  assert.equal(p.texto('fa-aviso-rel'), 'A data inicial é depois da final.');
+  assert.deepEqual(p.erros, []);
+});
+
+test('Relatórios: baixar tudo num clique, notas marcadas e paginação (.zip em partes, um arquivo só)', async () => {
+  const cinco = [1, 2, 3, 4, 5].map((n) => ({ ...NOTAS[0], invoice_id: `9f8e7d6c-0000-4000-8000-00000000010${n}`, numero: 1500 + n }));
+  const todos = Array.from({ length: 5 }, (_, i) => `9f8e7d6c-0000-4000-8000-0000000002${String(i).padStart(2, '0')}`);
+  const p = await painel({
+    'app:relatorio:listar': (c) => listaDeNotas(c, c.pagina === 2 ? [NOTAS[1]] : cinco, { total: 51, com_arquivo: 5 }),
+    'app:relatorio:ids': r(200, { tipo: 'nfse', ids: todos, acima_do_limite: false, limite: 5000 })
+  }, '/agentes/fiscal/conta/#relatorios');
+  const baixados = [];
+  p.window.URL.createObjectURL = (b) => { baixados.push(b); return 'blob:zip'; };
+  p.window.URL.revokeObjectURL = () => {};
+  const cliques = [];
+  p.window.HTMLAnchorElement.prototype.click = function () { cliques.push(this.download); };
+
+  assert.equal(p.texto('fa-rel-resumo'), 'Últimos 30 dias · 51 notas');
+  assert.equal(p.texto('fa-rel-pag-texto'), '1–5 de 51');
+  assert.equal(p.visivel('fa-rel-selecao'), false, 'sem nota marcada, a faixa não aparece');
+
+  // Baixar tudo: abre o menu, escolhe o formato e o download começa, sem marcar nota nenhuma.
+  await p.clicar('fa-rel-abrir-lote');
+  assert.equal(p.texto('fa-rel-lote-texto'), 'Baixar as 5 notas desta lista em um .zip, com uma pasta por CNPJ:');
+  assert.deepEqual([...p.$('fa-rel-lote').querySelectorAll('[data-baixar-tudo]')].map((b) => p.texto(b)), ['PDF e XML', 'Só XML', 'Só PDF']);
+  await p.clicar(p.$('fa-rel-lote').querySelector('[data-baixar-tudo="ambos"]'));
+  await p.esvaziar(120);
+  assert.equal(p.rede.de('app:relatorio:ids').length, 1);
+  // 5 notas, 2 por parte → três pedidos, um arquivo.
+  assert.deepEqual(p.rede.lotes.map((l) => [l.tipo, l.conteudo, l.ids]), [['nfse', 'ambos', todos], ['nfse', 'ambos', todos.slice(2)], ['nfse', 'ambos', todos.slice(4)]]);
+  assert.equal(baixados.length, 1);
+  assert.equal(baixados[0].size, 22, 'as partes viram um .zip só');
+  assert.match(cliques[0], /^notas-nfse-\d{4}-\d{2}-\d{2}_a_\d{4}-\d{2}-\d{2}\.zip$/);
+  assert.match(p.texto('fa-aviso-rel'), /^5 notas em notas-nfse-/);
+  assert.equal(p.visivel('fa-rel-lote'), false, 'o menu fecha ao começar');
+  assert.equal(p.visivel('fa-rel-progresso'), false);
+
+  // Três caixas marcadas: a faixa aparece acima da tabela e a seleção sobrevive à troca de página.
+  const caixas = () => [...p.$('fa-notas-linhas').querySelectorAll('input[data-sel]')];
+  for (const c of caixas().slice(0, 3)) { c.checked = true; c.dispatchEvent(new p.window.Event('change', { bubbles: true })); }
+  await p.esvaziar();
+  assert.equal(p.visivel('fa-rel-selecao'), true);
+  assert.equal(p.texto('fa-rel-selecao-texto'), '3 notas marcadas. Baixar em .zip:');
+  assert.equal(p.$('fa-rel-todas').indeterminate, true);
+  await p.clicar('fa-rel-prox');
+  assert.equal(p.rede.de('app:relatorio:listar').at(-1).corpo.pagina, 2);
+  assert.equal(p.texto('fa-rel-selecao-texto'), '3 notas marcadas. Baixar em .zip:');
+  await p.clicar('fa-rel-ant');
+  assert.deepEqual(caixas().map((c) => c.checked), [true, true, true, false, false]);
+
+  // Baixar as marcadas, só XML: sem consultar os ids do filtro.
+  p.rede.lotes.length = 0;
+  await p.clicar(p.$('fa-rel-selecao').querySelector('[data-baixar-sel="xml"]'));
+  await p.esvaziar(80);
+  assert.equal(p.rede.de('app:relatorio:ids').length, 1);
+  assert.deepEqual(p.rede.lotes.map((l) => [l.conteudo, l.ids.length]), [['xml', 3], ['xml', 1]]);
+  assert.deepEqual(p.rede.lotes[0].ids, cinco.slice(0, 3).map((n) => n.invoice_id));
+  assert.equal(baixados.length, 2);
+  assert.match(p.texto('fa-aviso-rel'), /^3 notas em notas-nfse-/);
+
+  // Notas por página: 10, 20, 50 ou 100; trocar volta à página 1 e a escolha fica guardada no navegador.
+  assert.deepEqual([...p.$('fa-rel-por-pagina').options].map((o) => o.value), ['10', '20', '50', '100']);
+  await p.clicar('fa-rel-prox');
+  p.$('fa-rel-por-pagina').value = '20';
+  p.$('fa-rel-por-pagina').dispatchEvent(new p.window.Event('change', { bubbles: true }));
+  await p.esvaziar(60);
+  assert.deepEqual([p.rede.de('app:relatorio:listar').at(-1).corpo.pagina, p.rede.de('app:relatorio:listar').at(-1).corpo.por_pagina], [1, 20]);
+  assert.equal(p.window.localStorage.getItem('nofiscal.notas.por_pagina'), '20');
+  assert.equal(p.visivel('fa-rel-selecao'), true, 'a seleção fica');
+
+  // Limpar tira a faixa; filtro novo também zera a seleção.
+  await p.clicar('fa-rel-sel-limpar');
+  assert.equal(p.visivel('fa-rel-selecao'), false);
+  caixas()[0].checked = true;
+  caixas()[0].dispatchEvent(new p.window.Event('change', { bubbles: true }));
+  await p.clicar(p.$('fa-rel-form').querySelector('[data-periodo="hoje"]'));
+  assert.equal(p.visivel('fa-rel-selecao'), false);
+  assert.deepEqual(p.erros, []);
+});
+
+test('Relatórios: lista acima do limite do lote pede um período menor', async () => {
+  const p = await painel({
+    'app:relatorio:listar': (c) => listaDeNotas(c, NOTAS, { total: 9000, com_arquivo: 8000 }),
+    'app:relatorio:ids': r(200, { tipo: 'nfse', ids: [], acima_do_limite: true, limite: 5000 })
+  }, '/agentes/fiscal/conta/#relatorios');
+  await p.clicar('fa-rel-abrir-lote');
+  await p.clicar(p.$('fa-rel-lote').querySelector('[data-baixar-tudo="xml"]'));
+  await p.esvaziar(60);
+  assert.equal(p.rede.lotes.length, 0);
+  assert.match(p.texto('fa-aviso-rel'), /^Este filtro tem mais de 5\.000 notas com arquivo\. Diminua o período/);
 });
 
 test('conta Inicial/Pro continua sem abas', async () => {
@@ -425,7 +611,7 @@ test('conta Inicial/Pro continua sem abas', async () => {
   assert.equal(p.visivel('fa-painel-relatorios'), false);
   assert.equal(p.$('fa-painel-dados').getAttribute('role'), null);
   assert.equal(p.texto('fa-empresa-titulo'), 'Empresa');
-  assert.equal(p.rede.de('fiscal-conta:relatorio').length, 0);
+  assert.equal(p.rede.de('app:relatorio:listar').length, 0);
 });
 
 test('situação mostra quem emite por procuração e o que falta à empresa cliente', async () => {
@@ -496,7 +682,7 @@ test('Emitir: nota avulsa conferida antes de emitir e lote por planilha com conf
     'app:emissao:avulsa_emitir': r(200, { invoice_id: NOTA, status: 'queued' }),
     'app:emissao:lote_ler': r(200, lote),
     'app:emissao:lote_confirmar': r(200, { emitindo: 2, barradas: [] }),
-    'fiscal-conta:relatorio': (c) => ({ status: 200, corpo: { ok: true, mes: c.mes, tenant_id: null, totais: { emitidas: 0, valor_emitido: 0, recusadas: 0, na_fila: 2, canceladas: 0 }, notas: [] } })
+    'app:relatorio:listar': (c) => ({ status: 200, corpo: { tipo: 'nfse', de: c.de, ate: c.ate, pagina: 1, por_pagina: 50, total: 0, com_arquivo: 0, totais: { emitidas: 0, valor_emitido: 0, recusadas: 0, na_fila: 2, canceladas: 0 }, notas: [] } })
   });
   assert.equal(p.rede.de('app:emissao:contexto').length, 0, 'só carrega ao abrir a aba');
   await p.clicar('fa-aba-emitir');
@@ -587,7 +773,7 @@ test('Emitir: nota avulsa conferida antes de emitir e lote por planilha com conf
   // "Ver em Relatórios" leva à aba, que busca de novo.
   await p.clicar(p.$('fa-aviso-lote').querySelector('[data-ir-aba]'));
   assert.equal(p.window.location.hash, '#relatorios');
-  assert.equal(p.rede.de('fiscal-conta:relatorio').length, 1);
+  assert.equal(p.rede.de('app:relatorio:listar').length, 1);
   assert.deepEqual(p.erros, []);
 });
 
