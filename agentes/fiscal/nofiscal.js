@@ -145,7 +145,7 @@
     var mes = parseInt(m[1], 10);
     var ano = m[2].length === 4 ? parseInt(m[2], 10) : 2000 + parseInt(m[2], 10);
     if (mes < 1 || mes > 12) return { erro: 'Mês inválido: use de 01 a 12.' };
-    var hoje = agora instanceof Date ? agora : new Date();
+    var hoje = agora && typeof agora.getFullYear === 'function' ? agora : new Date();
     var anoHoje = hoje.getFullYear(), mesHoje = hoje.getMonth() + 1;
     if (ano < anoHoje || (ano === anoHoje && mes < mesHoje)) return { erro: 'Este cartão está vencido. Confira a validade ou use outro cartão.' };
     if (ano > anoHoje + 20) return { erro: 'Confira o ano da validade.' };
