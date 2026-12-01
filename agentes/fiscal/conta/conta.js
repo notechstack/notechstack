@@ -1164,7 +1164,7 @@
   var EMISSAO = '/v1/fiscal/emissao';
   var em = { carregado: false, empresas: [], modelos: {}, pedidoModelos: 0, seletor: null, pedido: null, chave: null, lote: null };
   var moldeSeletorAvulsa = $('fa-av-seletor').cloneNode(true);
-  var CAMPO_AVULSA = { tenant_id: 'fa-av-empresa', documento: 'fa-av-documento', nome: 'fa-av-nome', email: 'fa-av-email', valor: 'fa-av-valor', codigo: 'fa-av-codigo', descricao: 'fa-av-descricao', informacoes_complementares: 'fa-av-info', competencia: 'fa-av-competencia', municipio_prestacao: 'fa-av-local', obra: 'fa-av-obra', endereco: 'fa-av-end', locacao: 'fa-av-loc', aliquota_iss: 'fa-av-aliquota-iss', inss: 'fa-av-inss', retencao: 'fa-av-retem-iss', exterior: 'fa-av-ext', exportacao: 'fa-av-exp', nbs: 'fa-av-exp-nbs' };
+  var CAMPO_AVULSA = { tenant_id: 'fa-av-empresa', documento: 'fa-av-documento', nome: 'fa-av-nome', email: 'fa-av-email', valor: 'fa-av-valor', codigo: 'fa-av-codigo', descricao: 'fa-av-descricao', informacoes_complementares: 'fa-av-info', competencia: 'fa-av-competencia', municipio_prestacao: 'fa-av-local', obra: 'fa-av-obra', endereco: 'fa-av-end', locacao: 'fa-av-loc', aliquota_iss: 'fa-av-aliquota-iss', inss: 'fa-av-inss', retencao: 'fa-av-retem-iss', exterior: 'fa-av-ext', exportacao: 'fa-av-exp', nbs: 'fa-av-exp-nbs', cliente_nome: 'fa-av-salvar-nome' };
   var retAv = formRetencao('fa-av', { inssLivre: true, aoMudar: function () { if (!$('fa-av-resumo').hidden) fecharResumoAvulsa(); } });
   var BOTAO_RELATORIOS = ' <button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-ir-aba="relatorios">Ver em Relatórios</button>';
 
@@ -1253,6 +1253,7 @@
   function carregarModelos(emp) {
     var sel = $('fa-av-modelo');
     sel.innerHTML = '<option value="">Cliente novo</option>';
+    atualizarSalvarCliente();
     if (!emp) return;
     var pedido = ++em.pedidoModelos;
     var lista = em.modelos[emp.tenant_id]
@@ -1288,6 +1289,7 @@
       $('fa-av-retencao').style.display = ext ? 'none' : '';
     }
     if (ext) CAMPOS_DO_ENDERECO.forEach(function (k) { $('fa-av-end-' + k).value = ''; });
+    atualizarSalvarCliente();
   }
   function atualizarSemTomador() {
     var sem = semTomadorAvulsa();
@@ -1301,6 +1303,28 @@
       $('fa-av-modelo').value = '';
     }
     $('fa-av-modelo').disabled = sem;
+    atualizarSalvarCliente();
+  }
+  /*
+   * "Salvar este cliente" (01/12/2026): só com "Cliente novo" e CPF/CNPJ (sem tomador e exterior nunca viram cliente
+   * salvo). Marcada por padrão; o nome segue o do cliente até a pessoa mexer nele.
+   */
+  var nomeSalvoEditado = false;
+  function salvarClienteVisivel() { return $('fa-av-modelo').value === '' && !semTomadorAvulsa() && !exteriorAvulsa(); }
+  function atualizarSalvarCliente() {
+    var vis = salvarClienteVisivel();
+    $('fa-av-salvar-caixa').style.display = vis ? '' : 'none';
+    $('fa-av-salvar-campo').style.display = vis && $('fa-av-salvar').checked ? '' : 'none';
+    $('fa-av-salvar').setAttribute('aria-expanded', vis && $('fa-av-salvar').checked ? 'true' : 'false');
+  }
+  function sugerirNomeSalvo() {
+    if (!nomeSalvoEditado) $('fa-av-salvar-nome').value = nf.texto($('fa-av-nome').value).slice(0, 60).trim();
+  }
+  function reiniciarSalvarCliente() {
+    $('fa-av-salvar').checked = true;
+    $('fa-av-salvar-nome').value = '';
+    nomeSalvoEditado = false;
+    atualizarSalvarCliente();
   }
   function escolherModelo() {
     var emp = empresaDaEmissao($('fa-av-empresa').value);
@@ -1316,7 +1340,9 @@
     CAMPOS_DA_OBRA.forEach(function (k) { $('fa-av-obra-' + k).value = ''; });
     Object.keys(CAMPOS_DO_IMOVEL).forEach(function (k) { $('fa-av-loc-' + CAMPOS_DO_IMOVEL[k]).value = ''; });
     Object.keys(CAMPOS_DO_BEM).forEach(function (k) { $('fa-av-loc-' + CAMPOS_DO_BEM[k]).value = ''; });
-    CAMPOS_DO_ENDERECO.forEach(function (k) { $('fa-av-end-' + k).value = ''; });
+    // Endereço salvo no cliente (escrito no painel ou importado): volta nos campos; sem ele, em branco.
+    CAMPOS_DO_ENDERECO.forEach(function (k) { $('fa-av-end-' + k).value = m && m.endereco ? (m.endereco[k] || '') : ''; });
+    reiniciarSalvarCliente();
     contarInfoAvulsa();
     prepararSeletorAvulsa(m ? m.codigo : (emp ? emp.codigo_servico_nacional : ''), emp && emp.tenant_id);
   }
@@ -1354,6 +1380,11 @@
     if (!$('fa-av-loc-imovel').hidden) Object.keys(CAMPOS_DO_IMOVEL).forEach(function (k) { corpo['locacao_' + k] = $('fa-av-loc-' + CAMPOS_DO_IMOVEL[k]).value; });
     if (!$('fa-av-loc-bem').hidden) Object.keys(CAMPOS_DO_BEM).forEach(function (k) { corpo[k] = $('fa-av-loc-' + CAMPOS_DO_BEM[k]).value; });
     CAMPOS_DO_ENDERECO.forEach(function (k) { corpo['tomador_' + k] = $('fa-av-end-' + k).value; });
+    // Salvar este cliente: só com a caixa à vista e marcada (cliente novo, com CPF/CNPJ).
+    if (salvarClienteVisivel() && $('fa-av-salvar').checked) {
+      corpo.salvar_cliente = true;
+      corpo.cliente_nome = $('fa-av-salvar-nome').value;
+    }
     // Cliente no exterior: NIF (ou motivo), endereço no exterior e os dados de comércio exterior; sem CPF/CNPJ, endereço
     // no Brasil nem retenção.
     if (exteriorAvulsa()) {
@@ -1483,6 +1514,13 @@
     $('fa-form-avulsa').hidden = false;
     em.pedido = null; em.chave = null;
   }
+  function textoDoClienteSalvo(pedido, d) {
+    if (!pedido.salvar_cliente) return '';
+    var c = d && d.cliente_salvo;
+    if (!c) return ' O cliente não foi salvo agora; salve pelo WhatsApp ou tente de novo na próxima nota.';
+    if (c.acao === 'atualizado') return ' O cliente salvo ' + c.nome + ' foi atualizado com os dados desta nota.';
+    return ' Cliente salvo como ' + c.nome + (c.nome_pedido ? ' (já havia outro ' + c.nome_pedido + ')' : '') + '.';
+  }
   function emitirAvulsa() {
     if (!em.pedido || !em.chave) return;
     var pedido = em.pedido, corpo = {};
@@ -1495,6 +1533,9 @@
       nf.ocupado(botao, false);
       if (r.ok) {
         fecharResumoAvulsa();
+        // Cliente salvo: a lista da empresa é buscada de novo, e o select já mostra o novo cliente.
+        var salvo = r.dados && r.dados.cliente_salvo;
+        if (salvo) { delete em.modelos[pedido.tenant_id]; carregarModelos(empresaDaEmissao(pedido.tenant_id)); }
         $('fa-av-modelo').value = '';
         escolherModelo();
         var empAtual = empresaDaEmissao($('fa-av-empresa').value);
@@ -1508,7 +1549,7 @@
         }
         nf.aviso($('fa-aviso-emitir'), nf.esc(pedido.tomador_nao_informado
           ? 'Nota sem tomador na fila da Sefin. Em instantes ela é autorizada.'
-          : 'Nota de ' + nf.texto(pedido.nome) + ' na fila da Sefin. Em instantes ela é autorizada, e o cliente com e-mail recebe a nota.') + BOTAO_RELATORIOS, 'ok');
+          : 'Nota de ' + nf.texto(pedido.nome) + ' na fila da Sefin. Em instantes ela é autorizada, e o cliente com e-mail recebe a nota.' + textoDoClienteSalvo(pedido, r.dados)) + BOTAO_RELATORIOS, 'ok');
         var aviso = $('fa-aviso-emitir');
         if (typeof aviso.scrollIntoView === 'function') aviso.scrollIntoView({ block: 'nearest' });
         return;
@@ -1614,6 +1655,9 @@
 
   $('fa-av-empresa').addEventListener('change', trocarEmpresaDaEmissao);
   $('fa-av-modelo').addEventListener('change', escolherModelo);
+  $('fa-av-nome').addEventListener('input', sugerirNomeSalvo);
+  $('fa-av-salvar-nome').addEventListener('input', function () { nomeSalvoEditado = true; });
+  $('fa-av-salvar').addEventListener('change', atualizarSalvarCliente);
   $('fa-form-avulsa').addEventListener('submit', conferirAvulsa);
   $('fa-av-sem-tomador').addEventListener('change', function () { fecharResumoAvulsa(); atualizarSemTomador(); });
   $('fa-av-exterior').addEventListener('change', function () { fecharResumoAvulsa(); atualizarExterior(); });

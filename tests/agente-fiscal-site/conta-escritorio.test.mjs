@@ -729,7 +729,9 @@ test('Emitir: nota avulsa conferida antes de emitir e lote por planilha com conf
     codigo: '170201', descricao: 'Honorários de novembro', acao: 'avulsa_conferir',
     informacoes_complementares: '', municipio_prestacao: '', competencia: '2026-11',
     // Endereço do cliente (opcional; Bragantina, 24/11/2026): em branco, o servidor usa o da Receita (CNPJ) ou nenhum (CPF).
-    tomador_cep: '', tomador_logradouro: '', tomador_numero: '', tomador_complemento: '', tomador_bairro: '', tomador_municipio: ''
+    tomador_cep: '', tomador_logradouro: '', tomador_numero: '', tomador_complemento: '', tomador_bairro: '', tomador_municipio: '',
+    // "Salvar este cliente" vem marcada, com o nome do cliente (01/12/2026).
+    salvar_cliente: true, cliente_nome: 'Maria Tomadora'
   });
   assert.ok(p.visivel('fa-av-resumo'));
   assert.equal(p.visivel('fa-form-avulsa'), false);
@@ -821,6 +823,85 @@ test('Emitir: "Tomador não informado" esconde cliente, endereço e retenção e
   await p.clicar('fa-av-sem-tomador');
   assert.equal(p.$('fa-av-documento').closest('.nf-campo').style.display, '');
   assert.equal(p.$('fa-av-modelo').disabled, false);
+  assert.deepEqual(p.erros, []);
+});
+
+test('Emitir: "Salvar este cliente" com cliente novo, nome editável, e o select já traz o cliente salvo', async () => {
+  const salvo = { id: 'm9', nome: 'Maria', documento: '52998224725', nome_tomador: 'Maria Tomadora', email: null, codigo: '170201', descricao: 'Honorários', valor_padrao: null,
+    endereco: { cep: '12900000', logradouro: 'Rua das Flores', numero: '120', complemento: '', bairro: 'Centro', municipio: 'Bragança Paulista/SP' } };
+  const antigo = { id: 'm1', nome: 'Prontia', documento: '11444777000161', nome_tomador: 'Prontia Ltda', email: null, codigo: '170201', descricao: 'Consultoria', valor_padrao: null, endereco: null };
+  let emitiu = false;
+  const p = await painel({
+    'app:emissao:contexto': r(200, { empresas: [{ tenant_id: TENANT, razao_social: 'CONTABIL SANDRA LTDA', cnpj: '11222333000181', principal: true, codigo_servico_nacional: '170201', bloqueio: null, regime: 'simples' }], franquia: { limite: 500, no_mes: 0 } }),
+    'app:emissao:modelos': () => ({ status: 200, corpo: { modelos: emitiu ? [salvo, antigo] : [antigo] } }),
+    'app:emissao:avulsa_conferir': r(200, {
+      resumo: { empresa: { tenant_id: TENANT, razao_social: 'CONTABIL SANDRA LTDA', cnpj: '11222333000181' }, tomador: { documento: '52998224725', tipo: 'cpf', nome: 'Maria Tomadora', email: null }, servico: { codigo: '170201', nome: 'Contabilidade', descricao: 'Honorários' }, valor: '350.00', valor_texto: 'R$ 350,00' },
+      bloqueio: null, avisos: ['O cliente será salvo como Maria.']
+    }),
+    'app:emissao:avulsa_emitir': () => { emitiu = true; return { status: 200, corpo: { invoice_id: NOTA, status: 'queued', cliente_salvo: { id: 'm9', nome: 'Maria', acao: 'criado', nome_pedido: null } } }; }
+  }, '/agentes/fiscal/conta/#emitir');
+  const mostra = (id) => p.$(id).style.display !== 'none';
+  assert.equal(p.texto(p.$('fa-av-modelo').closest('.nf-campo').querySelector('.nf-dica')), 'Clientes salvos pelo WhatsApp ou aqui pelo painel.');
+
+  // Cliente novo: a caixa aparece marcada e o nome acompanha o do cliente até ser editado.
+  assert.equal(p.$('fa-av-salvar').checked, true);
+  assert.ok(mostra('fa-av-salvar-caixa') && mostra('fa-av-salvar-campo'));
+  await p.preencher('fa-av-nome', 'Maria Tomadora');
+  assert.equal(p.$('fa-av-salvar-nome').value, 'Maria Tomadora');
+  await p.preencher('fa-av-salvar-nome', 'Maria');
+  await p.preencher('fa-av-nome', 'Maria Tomadora ');
+  assert.equal(p.$('fa-av-salvar-nome').value, 'Maria', 'editado, não volta a seguir o nome');
+
+  // Cliente já salvo, sem tomador ou no exterior: a caixa some.
+  await p.preencher('fa-av-modelo', '0');
+  assert.equal(mostra('fa-av-salvar-caixa'), false);
+  await p.preencher('fa-av-modelo', '');
+  assert.ok(mostra('fa-av-salvar-caixa'));
+  assert.equal(p.$('fa-av-salvar-nome').value, '', 'voltar a "Cliente novo" recomeça a sugestão');
+  await p.clicar('fa-av-sem-tomador');
+  assert.equal(mostra('fa-av-salvar-caixa'), false);
+  await p.clicar('fa-av-sem-tomador');
+  await p.clicar('fa-av-exterior');
+  assert.equal(mostra('fa-av-salvar-caixa'), false);
+  await p.clicar('fa-av-exterior');
+  assert.ok(mostra('fa-av-salvar-caixa'));
+
+  // Desmarcada: some o nome e o pedido vai sem a marca.
+  await p.preencher('fa-av-documento', '529.982.247-25');
+  await p.preencher('fa-av-nome', 'Maria Tomadora');
+  await p.preencher('fa-av-valor', '350');
+  await p.preencher('fa-av-descricao', 'Honorários');
+  await p.marcar('fa-av-salvar', false);
+  assert.equal(mostra('fa-av-salvar-campo'), false);
+  await p.enviar('fa-form-avulsa');
+  const semMarca = p.rede.de('app:emissao:avulsa_conferir')[0].corpo;
+  assert.equal('salvar_cliente' in semMarca, false);
+  assert.equal('cliente_nome' in semMarca, false);
+
+  // Marcada de novo, com outro nome: a conferência e a emissão levam o nome.
+  await p.clicar('fa-av-corrigir');
+  await p.marcar('fa-av-salvar', true);
+  await p.preencher('fa-av-salvar-nome', 'Maria');
+  await p.enviar('fa-form-avulsa');
+  const comMarca = p.rede.de('app:emissao:avulsa_conferir')[1].corpo;
+  assert.equal(comMarca.salvar_cliente, true);
+  assert.equal(comMarca.cliente_nome, 'Maria');
+  assert.ok(p.texto('fa-av-resumo').includes('O cliente será salvo como Maria.'));
+  await p.clicar('fa-av-emitir');
+  const emitir = p.rede.de('app:emissao:avulsa_emitir')[0].corpo;
+  assert.equal(emitir.salvar_cliente, true);
+  assert.equal(emitir.cliente_nome, 'Maria');
+  assert.match(p.texto('fa-aviso-emitir'), /Cliente salvo como Maria\./);
+
+  // Sem recarregar: a lista é buscada de novo e o select já traz o cliente; a caixa volta marcada e em branco.
+  assert.equal(p.rede.de('app:emissao:modelos').length, 2);
+  assert.deepEqual([...p.$('fa-av-modelo').options].map((o) => p.texto(o)), ['Cliente novo', 'Maria · 529.982.247-25', 'Prontia · 11.444.777/0001-61']);
+  assert.equal(p.$('fa-av-salvar').checked, true);
+  assert.equal(p.$('fa-av-salvar-nome').value, '');
+
+  // Escolher o cliente salvo devolve o endereço escrito nos campos.
+  await p.preencher('fa-av-modelo', '0');
+  assert.deepEqual(['cep', 'logradouro', 'numero', 'bairro', 'municipio'].map((k) => p.$('fa-av-end-' + k).value), ['12900000', 'Rua das Flores', '120', 'Centro', 'Bragança Paulista/SP']);
   assert.deepEqual(p.erros, []);
 });
 
