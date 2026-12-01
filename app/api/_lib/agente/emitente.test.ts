@@ -150,6 +150,38 @@ async function escritorio(empresas?: Parameters<typeof createEscritorio>[1] exte
 const cnpjDe = async (tenantId: string) =>
   (await admin.db.query<{ cnpj: string }>('select cnpj from nofiscal.fiscal_tenants where id = $1', [tenantId])).rows[0].cnpj
 
+describe('pedido pela empresa cliente no meio da conferência das boas-vindas (Dellacont, 01/12/2026)', () => {
+  it('com a assinatura da central: "não, é por outra" explica, e o "sim" segue com o pedido guardado', async () => {
+    const e = await escritorio()
+    const [oficina] = e.empresas
+    await criarModelo(admin.db, oficina.id, CLINICA)
+    await admin.db.query(`update nofiscal.fiscal_tenants set onboarding_etapa = 'boas_vindas_conferir' where id = $1`, [e.mae.tenant.id])
+    const c = conversa({ [PELA_OFICINA]: { tomador: 'Clínica Saúde', valor: '450.00', prestador: 'Oficina Trilho', intencao: 'emitir' } })
+    const assinado = (texto: string) => `*Ana Vitória | Fiscal*:\n${texto}`
+
+    await c.enviar(e.mae.ownerPhone, assinado('Não é pela Contábil Aurora, é pela empresa Oficina Trilho'))
+    const explicacao = c.ultimaPara(e.mae.ownerPhone)
+    expect(explicacao).toContain(LINKS_DE_TESTE.conta)
+    expect(explicacao).toContain('nota pela EMPRESA para o CLIENTE, valor')
+
+    await c.enviar(e.mae.ownerPhone, assinado(PELA_OFICINA))
+    expect(c.ultimaPara(e.mae.ownerPhone)).toContain('Guardei o seu pedido')
+    expect(c.ia.chamadas).toEqual([])
+
+    await c.enviar(e.mae.ownerPhone, assinado('Sim'))
+    expect(c.ia.chamadas).toEqual([PELA_OFICINA])
+    const resumo = c.ultimaPara(e.mae.ownerPhone).split('\n')
+    expect(resumo[0]).toBe('*Resumo da nota*')
+    expect(resumo[2]).toBe(`*Emitente:* Oficina Trilho Ltda (CNPJ ${formatarDocumento(await cnpjDe(oficina.id))})`)
+    const [pedido] = await pedidosDo(admin.db, oficina.id)
+    expect(pedido).toMatchObject({ kind: 'emitir', status: 'awaiting_confirmation', etapa: 'confirmar' })
+
+    // E o "confirmar" assinado também passa.
+    await c.enviar(e.mae.ownerPhone, assinado('confirmar'))
+    expect(c.ultimaPara(e.mae.ownerPhone)).toBe(TEXTOS.emitindo)
+  })
+})
+
 describe('emitente no pedido por mensagem (conta Escritório)', () => {
   it('com a empresa no pedido: resumo com o emitente, nota no tenant da empresa e PDF nomeando a empresa', async () => {
     const e = await escritorio()

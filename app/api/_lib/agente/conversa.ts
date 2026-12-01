@@ -288,6 +288,17 @@ export const semAcento = (texto: string) =>
     .trim()
 export const limpa = (texto: string) => semAcento(texto).replace(/[.!?\s]+$/g, '')
 
+/**
+ * Centrais de atendimento com vários atendentes no mesmo WhatsApp (Dellacont, 01/12/2026) põem o nome de quem
+ * escreveu na primeira linha, em negrito: "*Ana Vitória | Fiscal*:\nSim". Sem tirar essa linha, nenhuma resposta
+ * lida por código ("sim", "não", "confirmar", "pronto") batia, e o robô repetia a mesma pergunta para sempre.
+ * Só sai a primeira linha quando ela é inteira um trecho em negrito (com ou sem ":") e há texto depois dela.
+ */
+export const semAssinaturaDeAtendente = (texto: string) => {
+  const m = /^\s*\*[^*\n]{1,80}\*\s*:?[ \t]*\r?\n+([\s\S]*\S[\s\S]*)$/.exec(texto)
+  return m ? m[1].trim() : texto
+}
+
 export const ehConfirmar = (texto: string) => /^(confirmar|confirmo|confirma|confirmado|confirmada)$/.test(limpa(texto))
 // Respostas de "pode emitir" no resumo da nota (Lucca, 04/11/2026: um cliente respondeu "Sim" ao resumo e o robô
 // não emitiu). Confirma quando cada palavra da resposta é de concordância ou de enchimento, com pelo menos uma de
@@ -1152,7 +1163,9 @@ function noEnderecoRecebido(whatsapp: EnviaWhatsApp, msg: MensagemRecebida): Env
   }
 }
 
-async function tratar(deps: ConversaDeps, msg: MensagemRecebida): Promise<void> {
+async function tratar(deps: ConversaDeps, recebida: MensagemRecebida): Promise<void> {
+  // A assinatura do atendente (central multiatendente) sai antes de qualquer leitura, inclusive a da ativação.
+  const msg = recebida.texto ? { ...recebida, texto: semAssinaturaDeAtendente(recebida.texto) } : recebida
   const whatsapp = whatsappComRetentativa(noEnderecoRecebido(deps.whatsapp, msg))
   const links = deps.links ?? linksDoSite()
   const agora = (deps.now ?? (() => new Date()))()
@@ -1213,7 +1226,7 @@ async function tratar(deps: ConversaDeps, msg: MensagemRecebida): Promise<void> 
     await responder(fora, TEXTOS.soTexto)
     return
   }
-  const texto = msg.texto.trim()
+  let texto = msg.texto.trim()
   // Pedido de uma pessoa: a equipe responde no mesmo número, pela central (alerta por e-mail); o pedido de nota
   // aberto, se houver, continua valendo.
   if (ehPedidoDeAtendimento(texto)) {
@@ -1235,7 +1248,12 @@ async function tratar(deps: ConversaDeps, msg: MensagemRecebida): Promise<void> 
   if (await tratarVerNota(ctx, texto)) return
   // "qual é o modelo da planilha?" (conta Escritório): o arquivo .xlsx, por código, sem a IA.
   if (await tratarPedidoDeModelo(ctx, texto)) return
-  if ((await etapaDoOnboarding(deps.db, ctx.tenantId)) !== 'concluido' && (await conversarNasBoasVindas(ctx, texto))) return
+  if ((await etapaDoOnboarding(deps.db, ctx.tenantId)) !== 'concluido') {
+    const boasVindas = await conversarNasBoasVindas(ctx, texto)
+    if (boasVindas === true) return
+    // O "sim" concluiu a conferência e havia um pedido guardado durante ela: segue com o pedido, não com o "sim".
+    if (typeof boasVindas === 'object') texto = boasVindas.seguirCom
+  }
   try {
     const pedido = await ultimoPedido(deps.db, ctx.phoneId)
     if (!(pedido && (await responderEtapa(ctx, pedido, texto)))) {
