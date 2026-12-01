@@ -224,7 +224,18 @@
 .nf-menu-btn--ativo{background:var(--fi-texto);border-color:var(--fi-texto);color:var(--fi-branco)}
 .nf-filtros-painel{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px;margin-top:10px;padding:14px 16px;border-radius:16px;background:var(--fi-fundo-alt)}
 .nf-filtros-painel[hidden]{display:none}
-.nf-filtros-painel .nf-atalhos{grid-column:1/-1}
+.nf-filtros-painel .nf-atalhos,.nf-filtros-titulo{grid-column:1/-1}
+.nf-filtros-titulo{margin:0 0 -4px;font:600 13px/1.3 var(--font-core,'Sora',sans-serif);color:var(--fi-texto)}
+.nf-filtros-resumo{margin:12px 0 0;font-size:14px;color:var(--fi-texto-sec)}
+.nf-menu-btn[disabled]{opacity:.45;cursor:not-allowed}
+/* Faixa das notas marcadas, logo acima da tabela (só aparece com alguma caixa marcada). */
+.nf-selecao{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:14px;padding:10px 14px;border-radius:14px;background:var(--fi-texto);color:var(--fi-branco)}
+.nf-selecao[hidden]{display:none}
+.nf-selecao-texto{margin-right:4px;font:600 14px/1.3 var(--font-core,'Sora',sans-serif)}
+.nf-selecao .fi-btn{background:var(--fi-branco);border-color:var(--fi-branco);color:var(--fi-texto)}
+.nf-selecao .fi-btn--borda{background:transparent;color:var(--fi-branco)}
+.nf-selecao .fi-btn[disabled]{opacity:.5;cursor:not-allowed}
+.nf-selecao .fi-link-btn{margin-left:auto;color:var(--fi-branco);font-size:14px}
 .nf-filtros-painel .nf-campo input,.nf-filtros-painel .nf-campo select{background:var(--fi-branco)}
 /* Totais numa linha só, discretos (os cartões grandes saíram). */
 .nf-totais--linha{display:flex;flex-wrap:wrap;gap:6px 22px;margin:14px 0 0}
@@ -232,7 +243,7 @@
 .nf-totais--linha dd{margin:0;font-size:15px;font-weight:700}
 .nf-filtros .nf-campo input,.nf-filtros .nf-campo select{min-height:44px;padding:9px 12px;font-size:15px}
 .nf-filtros .nf-campo label{font-size:13px}
-@media(min-width:760px){.nf-filtros-painel{grid-template-columns:minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,1fr) minmax(0,1fr)}}
+@media(min-width:760px){.nf-filtros-painel{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.6fr) minmax(0,1.1fr)}}
 .nf-atalhos{display:flex;flex-wrap:wrap;gap:8px}
 .nf-chip{appearance:none;min-height:34px;padding:6px 14px;border:1.5px solid var(--fi-borda);border-radius:999px;background:var(--fi-branco);color:var(--fi-texto);font:600 13px/1.2 var(--font-core,'Sora',sans-serif);cursor:pointer;white-space:nowrap}
 .nf-chip:hover{border-color:var(--fi-texto)}

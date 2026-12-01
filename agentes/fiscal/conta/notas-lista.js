@@ -111,32 +111,43 @@
     /* ---------- barra de filtros, barra do lote e paginação ---------- */
     $('barra').innerHTML =
       '<form class="nf-filtros" id="' + P + '-form" novalidate>' +
-      // Sempre à vista: a busca e dois botões. Filtros e download em lote abrem só quando a pessoa pede.
+      // Sempre à vista: a busca e dois botões. "Filtros" abre o período e os filtros; "Baixar tudo" baixa o que a
+      // lista mostra, num clique (PDF e XML, só XML ou só PDF), sem precisar marcar nota nenhuma.
       '<div class="nf-filtros-topo">' +
       '<div class="nf-campo nf-filtro-busca"><label class="nf-so-leitor" for="' + P + '-busca">Buscar</label>' +
       '<input type="search" id="' + P + '-busca" maxlength="100" autocomplete="off" placeholder="' + nf.esc(o.placeholder) + '"></div>' +
       '<button type="button" class="nf-menu-btn" id="' + P + '-abrir-filtros" aria-expanded="false" aria-controls="' + P + '-painel-filtros">Filtros</button>' +
-      '<button type="button" class="nf-menu-btn" id="' + P + '-abrir-lote" aria-expanded="false" aria-controls="' + P + '-lote">Baixar em lote</button>' +
+      '<button type="button" class="nf-menu-btn" id="' + P + '-abrir-lote" aria-expanded="false" aria-controls="' + P + '-lote">Baixar tudo</button>' +
       '</div>' +
       '<div class="nf-filtros-painel" id="' + P + '-painel-filtros" hidden>' +
+      '<p class="nf-filtros-titulo">Período</p>' +
+      '<div class="nf-atalhos" role="group" aria-label="Período">' +
+      ATALHOS.map(function (a) { return '<button type="button" class="nf-chip" data-periodo="' + a[0] + '" aria-pressed="false">' + a[1] + '</button>'; }).join('') +
+      '</div>' +
+      '<div class="nf-campo nf-filtro-data"><label for="' + P + '-de">De</label><input type="date" id="' + P + '-de"></div>' +
+      '<div class="nf-campo nf-filtro-data"><label for="' + P + '-ate">Até</label><input type="date" id="' + P + '-ate"></div>' +
       '<div class="nf-campo"><label for="' + P + '-empresa">Empresa</label><select id="' + P + '-empresa"><option value="">Todas as empresas</option></select></div>' +
       '<div class="nf-campo"><label for="' + P + '-situacao">Situação</label><select id="' + P + '-situacao"><option value="">Todas</option>' +
       o.situacoes.map(function (s) { return '<option value="' + s[0] + '">' + nf.esc(s[1]) + '</option>'; }).join('') + '</select></div>' +
-      '<div class="nf-campo nf-filtro-data"><label for="' + P + '-de">De</label><input type="date" id="' + P + '-de"></div>' +
-      '<div class="nf-campo nf-filtro-data"><label for="' + P + '-ate">Até</label><input type="date" id="' + P + '-ate"></div>' +
-      '<div class="nf-atalhos" role="group" aria-label="Atalhos de período">' +
-      ATALHOS.map(function (a) { return '<button type="button" class="nf-chip" data-periodo="' + a[0] + '" aria-pressed="false">' + a[1] + '</button>'; }).join('') +
-      '</div></div></form>';
+      '</div>' +
+      // O que a lista está mostrando, em uma linha (período, filtros ligados e quantas notas).
+      '<p class="nf-filtros-resumo" id="' + P + '-resumo" aria-live="polite"></p>' +
+      '<p class="nf-lote-progresso" id="' + P + '-progresso" role="status" hidden></p>' +
+      '</form>';
+    var FORMATOS = [['ambos', 'PDF e XML'], ['xml', 'Só XML'], ['pdf', 'Só PDF']];
+    function botoesDeFormato(atributo) {
+      return FORMATOS.map(function (f, i) {
+        return '<button type="button" class="fi-btn ' + (i === 0 ? 'fi-btn--tinta' : 'fi-btn--borda') + ' nf-btn-mini" ' + atributo + '="' + f[0] + '">' + f[1] + '</button>';
+      }).join('');
+    }
     $('lote').innerHTML =
-      '<p class="nf-lote-resumo" id="' + P + '-resumo" aria-live="polite"></p>' +
-      '<div class="nf-lote-acoes">' +
-      '<button type="button" class="fi-link-btn" id="' + P + '-sel-filtro">Selecionar todas do filtro</button>' +
-      '<button type="button" class="fi-link-btn" id="' + P + '-sel-limpar" hidden>Limpar seleção</button>' +
-      '<span class="nf-lote-conteudo"><label for="' + P + '-conteudo">No .zip</label><select id="' + P + '-conteudo">' +
-      '<option value="ambos">PDF e XML</option><option value="xml">Só XML</option><option value="pdf">Só PDF</option></select></span>' +
-      '<button type="button" class="fi-btn fi-btn--tinta nf-btn-mini" id="' + P + '-baixar-sel" disabled>Baixar selecionadas (.zip)</button>' +
-      '<button type="button" class="fi-btn fi-btn--borda nf-btn-mini" id="' + P + '-baixar-tudo">Baixar tudo do período (.zip)</button>' +
-      '</div><p class="nf-lote-progresso" id="' + P + '-progresso" role="status" hidden></p>';
+      '<p class="nf-lote-resumo" id="' + P + '-lote-texto"></p>' +
+      '<div class="nf-lote-acoes">' + botoesDeFormato('data-baixar-tudo') + '</div>';
+    // Só aparece com nota marcada na tabela: baixar as marcadas, logo acima das linhas.
+    document.getElementById(o.rolagem).insertAdjacentHTML('beforebegin',
+      '<div class="nf-selecao" id="' + P + '-selecao" hidden><span class="nf-selecao-texto" id="' + P + '-selecao-texto"></span>' +
+      botoesDeFormato('data-baixar-sel') +
+      '<button type="button" class="fi-link-btn" id="' + P + '-sel-limpar">Limpar</button></div>');
     $('paginas').innerHTML =
       '<button type="button" class="fi-btn fi-btn--borda nf-btn-mini" id="' + P + '-ant">Anterior</button>' +
       '<span id="' + P + '-pag-texto"></span>' +
@@ -153,13 +164,16 @@
       $('abrir-filtros').setAttribute('aria-expanded', st.menu === 'filtros' ? 'true' : 'false');
       $('abrir-lote').setAttribute('aria-expanded', st.menu === 'lote' ? 'true' : 'false');
     }
-    /* O botão Filtros diz o período em uso e quantos outros filtros estão ligados, mesmo fechado. */
+    /* A linha de resumo diz o que a lista mostra, com os filtros fechados: período, filtros ligados e quantas notas. */
     function rotuloDosFiltros() {
       var de = $('de').value, ate = $('ate').value, nome = null;
       ATALHOS.forEach(function (a) { if (a[0] === st.atalho) nome = a[1]; });
-      var per = nome || (de && ate ? (de === ate ? dataBR(de) : dataBR(de) + ' a ' + dataBR(ate)) : 'período');
-      var outros = ($('empresa').value ? 1 : 0) + ($('situacao').value ? 1 : 0);
-      $('abrir-filtros').textContent = 'Filtros · ' + per + (outros ? ' +' + outros : '');
+      var partes = [nome || (de && ate ? (de === ate ? dataBR(de) : dataBR(de) + ' a ' + dataBR(ate)) : 'Período')];
+      var emp = $('empresa'), sit = $('situacao');
+      if (emp.value && emp.selectedIndex >= 0) partes.push(emp.options[emp.selectedIndex].textContent);
+      if (sit.value && sit.selectedIndex >= 0) partes.push(sit.options[sit.selectedIndex].textContent);
+      if (st.dados) partes.push(plural(st.dados.total, 'nota', 'notas'));
+      $('resumo').textContent = partes.join(' · ');
     }
     function marcarAtalho() {
       Array.prototype.forEach.call($('form').querySelectorAll('[data-periodo]'), function (b) {
@@ -201,19 +215,17 @@
       todas.disabled = caixas.length === 0;
       todas.checked = caixas.length > 0 && marcadas === caixas.length;
       todas.indeterminate = marcadas > 0 && marcadas < caixas.length;
-      $('resumo').textContent = plural(d.total, 'nota', 'notas') + ' no filtro' +
-        (d.total ? ', ' + d.com_arquivo.toLocaleString('pt-BR') + ' com arquivo para baixar' : '') +
-        (st.quantasSel ? ' · ' + plural(st.quantasSel, 'selecionada', 'selecionadas') : '');
-      $('sel-limpar').hidden = st.quantasSel === 0;
-      $('sel-filtro').hidden = d.com_arquivo === 0 || st.quantasSel >= d.com_arquivo;
-      $('sel-filtro').textContent = 'Selecionar ' + (d.com_arquivo === 1 ? 'a nota' : 'as ' + d.com_arquivo.toLocaleString('pt-BR')) + ' do filtro';
-      $('baixar-sel').disabled = st.quantasSel === 0 || st.baixando;
-      $('baixar-sel').textContent = 'Baixar ' + (st.quantasSel ? plural(st.quantasSel, 'selecionada', 'selecionadas') : 'selecionadas') + ' (.zip)';
-      $('baixar-tudo').disabled = d.com_arquivo === 0 || st.baixando;
-      $('baixar-tudo').textContent = 'Baixar tudo do período' + (d.com_arquivo ? ' (' + d.com_arquivo.toLocaleString('pt-BR') + ')' : '') + ' (.zip)';
-      // Com notas marcadas, o botão do menu avisa e ganha destaque: é ali que se baixa.
-      $('abrir-lote').textContent = 'Baixar em lote' + (st.quantasSel ? ' · ' + plural(st.quantasSel, 'selecionada', 'selecionadas') : '');
-      $('abrir-lote').classList.toggle('nf-menu-btn--ativo', st.quantasSel > 0);
+      // "Baixar tudo": as notas que a lista mostra (todas as páginas), em um .zip.
+      $('abrir-lote').disabled = d.com_arquivo === 0;
+      $('lote-texto').textContent = d.com_arquivo
+        ? 'Baixar ' + (d.com_arquivo === 1 ? 'a nota' : 'as ' + d.com_arquivo.toLocaleString('pt-BR') + ' notas') + ' desta lista em um .zip, com uma pasta por CNPJ:'
+        : 'Nenhuma nota desta lista tem arquivo para baixar.';
+      // Notas marcadas: a faixa aparece acima da tabela.
+      $('selecao').hidden = st.quantasSel === 0;
+      $('selecao-texto').textContent = plural(st.quantasSel, 'nota marcada', 'notas marcadas') + '. Baixar em .zip:';
+      Array.prototype.forEach.call(document.querySelectorAll('#' + P + '-lote [data-baixar-tudo], #' + P + '-selecao [data-baixar-sel]'), function (b) {
+        b.disabled = st.baixando || (b.hasAttribute('data-baixar-tudo') && d.com_arquivo === 0);
+      });
     }
     /* A célula fixa da linha: caixa de seleção e os botões de baixar. */
     function celulaAcoes(id, temArquivo, rotulo, botoes) {
@@ -276,8 +288,8 @@
     }
     function ocupar(sim) {
       st.baixando = sim;
-      ['baixar-sel', 'baixar-tudo', 'sel-filtro'].forEach(function (b) { $(b).disabled = sim; });
-      if (!sim) { progresso(''); desenharSelecao(); }
+      if (!sim) progresso('');
+      desenharSelecao();
     }
     function idsDoFiltro() {
       var f = filtros();
@@ -291,10 +303,10 @@
         return r.dados.ids || [];
       });
     }
-    function baixar(ids) {
+    function baixar(ids, conteudo) {
       if (st.baixando) return Promise.resolve();
       if (!ids.length) { aviso('Nenhuma nota com arquivo para baixar neste filtro.', 'erro'); return Promise.resolve(); }
-      var conteudo = $('conteudo').value, f = filtros();
+      var f = filtros();
       var partes = [], feitas = 0, notas = 0, falhas = 0, total = ids.length;
       ocupar(true);
       aviso('');
@@ -366,19 +378,17 @@
       desenharSelecao();
     });
     $('sel-limpar').addEventListener('click', function () { limparSelecao(); desenharSelecao(); });
-    $('sel-filtro').addEventListener('click', function () {
-      nf.ocupado($('sel-filtro'), true, 'Selecionando…');
-      idsDoFiltro().then(function (ids) {
-        nf.ocupado($('sel-filtro'), false);
-        if (ids) { limparSelecao(); ids.forEach(function (id) { marcar(id, true); }); }
-        desenharSelecao();
-      });
+    $('selecao').addEventListener('click', function (ev) {
+      var b = ev.target.closest && ev.target.closest('[data-baixar-sel]');
+      if (b) baixar(Object.keys(st.sel), b.getAttribute('data-baixar-sel'));
     });
-    $('baixar-sel').addEventListener('click', function () { baixar(Object.keys(st.sel)); });
-    $('baixar-tudo').addEventListener('click', function () {
-      if (st.baixando) return;
-      progresso('Conferindo as notas do filtro…');
-      idsDoFiltro().then(function (ids) { progresso(''); if (ids) return baixar(ids); });
+    $('lote').addEventListener('click', function (ev) {
+      var b = ev.target.closest && ev.target.closest('[data-baixar-tudo]');
+      if (!b || st.baixando) return;
+      var conteudo = b.getAttribute('data-baixar-tudo');
+      st.menu = null; desenharMenus();
+      progresso('Conferindo as notas da lista…');
+      idsDoFiltro().then(function (ids) { progresso(''); if (ids) return baixar(ids, conteudo); });
     });
 
     return {
@@ -404,7 +414,7 @@
         document.getElementById(o.corpo).innerHTML = '';
         document.getElementById(o.rolagem).hidden = true;
         document.getElementById(o.vazio).hidden = true;
-        $('paginas').hidden = true; st.menu = null; desenharMenus();
+        $('paginas').hidden = true; st.menu = null; desenharMenus(); desenharSelecao();
         progresso('');
       }
     };
