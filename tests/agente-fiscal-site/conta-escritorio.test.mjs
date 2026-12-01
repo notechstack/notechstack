@@ -395,7 +395,7 @@ test('Relatórios: totais, tabela com baixar na primeira coluna, entregas, PDF e
   assert.equal(p.window.location.hash, '#relatorios');
   // Padrão: os últimos 30 dias (dias de São Paulo).
   const trinta = p.window.contaNotas.periodo('30');
-  assert.deepEqual(p.rede.de('app:relatorio:listar')[0].corpo, { tipo: 'nfse', de: trinta.de, ate: trinta.ate, acao: 'listar', pagina: 1 });
+  assert.deepEqual(p.rede.de('app:relatorio:listar')[0].corpo, { tipo: 'nfse', de: trinta.de, ate: trinta.ate, acao: 'listar', pagina: 1, por_pagina: 50 });
   assert.equal(p.$('fa-rel-de').value, trinta.de);
   // Filtros e lote ficam recolhidos; o botão diz o período em uso.
   assert.equal(p.visivel('fa-rel-painel-filtros'), false);
@@ -457,7 +457,7 @@ test('Relatórios: totais, tabela com baixar na primeira coluna, entregas, PDF e
   p.$('fa-rel-empresa').value = EMP_PRONTA;
   p.$('fa-rel-empresa').dispatchEvent(new p.window.Event('change', { bubbles: true }));
   await p.esvaziar(60);
-  assert.deepEqual(p.rede.de('app:relatorio:listar').at(-1).corpo, { tipo: 'nfse', de: trinta.de, ate: trinta.ate, tenant_id: EMP_PRONTA, acao: 'listar', pagina: 1 });
+  assert.deepEqual(p.rede.de('app:relatorio:listar').at(-1).corpo, { tipo: 'nfse', de: trinta.de, ate: trinta.ate, tenant_id: EMP_PRONTA, acao: 'listar', pagina: 1, por_pagina: 50 });
   assert.match(p.texto('fa-rel-vazio'), /^Nenhuma nota de \d{2}\/\d{2}\/\d{4} a \d{2}\/\d{2}\/\d{4} com este filtro$/);
   assert.equal(p.visivel('fa-rel-rolagem'), false);
   // Fechado ou aberto, a linha de resumo diz o que a lista mostra.
@@ -567,6 +567,16 @@ test('Relatórios: baixar tudo num clique, notas marcadas e paginação (.zip em
   assert.deepEqual(p.rede.lotes[0].ids, cinco.slice(0, 3).map((n) => n.invoice_id));
   assert.equal(baixados.length, 2);
   assert.match(p.texto('fa-aviso-rel'), /^3 notas em notas-nfse-/);
+
+  // Notas por página: 10, 20, 50 ou 100; trocar volta à página 1 e a escolha fica guardada no navegador.
+  assert.deepEqual([...p.$('fa-rel-por-pagina').options].map((o) => o.value), ['10', '20', '50', '100']);
+  await p.clicar('fa-rel-prox');
+  p.$('fa-rel-por-pagina').value = '20';
+  p.$('fa-rel-por-pagina').dispatchEvent(new p.window.Event('change', { bubbles: true }));
+  await p.esvaziar(60);
+  assert.deepEqual([p.rede.de('app:relatorio:listar').at(-1).corpo.pagina, p.rede.de('app:relatorio:listar').at(-1).corpo.por_pagina], [1, 20]);
+  assert.equal(p.window.localStorage.getItem('nofiscal.notas.por_pagina'), '20');
+  assert.equal(p.visivel('fa-rel-selecao'), true, 'a seleção fica');
 
   // Limpar tira a faixa; filtro novo também zera a seleção.
   await p.clicar('fa-rel-sel-limpar');

@@ -100,6 +100,13 @@
   var GENERICO = 'Não deu para concluir agora. Tente de novo em alguns minutos.';
   var IDS_POR_PEDIDO = 500;
   var PADRAO = '30';
+  /* Notas por página: a escolha fica guardada no navegador e vale para as duas tabelas. */
+  var POR_PAGINA = [10, 20, 50, 100], POR_PAGINA_PADRAO = 50, CHAVE_POR_PAGINA = 'nofiscal.notas.por_pagina';
+  function porPaginaGuardado() {
+    var n = POR_PAGINA_PADRAO;
+    try { n = Number(window.localStorage.getItem(CHAVE_POR_PAGINA)) || n; } catch (e) { /* sem armazenamento: o padrão */ }
+    return POR_PAGINA.indexOf(n) >= 0 ? n : POR_PAGINA_PADRAO;
+  }
 
   function criar(o) {
     var nf = window.noFiscal;
@@ -131,7 +138,9 @@
       o.situacoes.map(function (s) { return '<option value="' + s[0] + '">' + nf.esc(s[1]) + '</option>'; }).join('') + '</select></div>' +
       '</div>' +
       // O que a lista está mostrando, em uma linha (período, filtros ligados e quantas notas).
-      '<p class="nf-filtros-resumo" id="' + P + '-resumo" aria-live="polite"></p>' +
+      '<div class="nf-filtros-linha"><p class="nf-filtros-resumo" id="' + P + '-resumo" aria-live="polite"></p>' +
+      '<label class="nf-por-pagina">Exibir <select id="' + P + '-por-pagina" aria-label="Notas por página">' +
+      POR_PAGINA.map(function (n) { return '<option value="' + n + '">' + n + ' por página</option>'; }).join('') + '</select></label></div>' +
       '<p class="nf-lote-progresso" id="' + P + '-progresso" role="status" hidden></p>' +
       '</form>';
     var FORMATOS = [['ambos', 'PDF e XML'], ['xml', 'Só XML'], ['pdf', 'Só PDF']];
@@ -188,6 +197,7 @@
       marcarAtalho();
     }
     aplicarAtalho(PADRAO);
+    $('por-pagina').value = String(porPaginaGuardado());
 
     function filtros() {
       var f = { tipo: o.tipo, de: $('de').value, ate: $('ate').value };
@@ -263,7 +273,7 @@
       var f = filtros();
       if (!f.de || !f.ate) { aviso('Escolha a data inicial e a final do período.', 'erro'); return Promise.resolve(); }
       if (f.de > f.ate) { aviso('A data inicial é depois da final.', 'erro'); return Promise.resolve(); }
-      f.acao = 'listar'; f.pagina = st.pagina;
+      f.acao = 'listar'; f.pagina = st.pagina; f.por_pagina = Number($('por-pagina').value) || POR_PAGINA_PADRAO;
       var pedido = ++st.pedido;
       aviso('');
       document.getElementById(o.rolagem).setAttribute('aria-busy', 'true');
@@ -352,6 +362,12 @@
       st.espera = setTimeout(carregar, 350);
     });
     ['empresa', 'situacao'].forEach(function (c) { $(c).addEventListener('change', function () { rotuloDosFiltros(); carregar(); }); });
+    // Outra quantidade por página: volta à primeira página, com a mesma seleção.
+    $('por-pagina').addEventListener('change', function () {
+      try { window.localStorage.setItem(CHAVE_POR_PAGINA, $('por-pagina').value); } catch (e) { /* sem armazenamento */ }
+      st.pagina = 1;
+      carregar(true);
+    });
     $('abrir-filtros').addEventListener('click', function () { abrirMenu('filtros'); });
     $('abrir-lote').addEventListener('click', function () { abrirMenu('lote'); });
     ['de', 'ate'].forEach(function (c) {

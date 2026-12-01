@@ -229,7 +229,7 @@
     var erro = n.erro && ['rejected', 'denied', 'queued', 'sending'].indexOf(n.status) >= 0
       ? '<br><small>' + nf.esc(n.erro.codigo + (n.erro.motivo ? ': ' + n.erro.motivo : '')) + '</small>' : '';
     return '<tr>' + celulaAcoes(n.nfe_id, temArquivo, qual, arquivos) +
-      '<td class="nf-nowrap">' + nf.esc(n.serie + '-' + n.numero) + (n.homologacao ? ' <small>(homologação)</small>' : '') + '</td>' +
+      '<td class="nf-nowrap">' + nf.esc(n.serie + '-' + n.numero) + '</td>' +
       '<td class="nf-nowrap">' + nf.esc(nf.dataBR(n.autorizada_em || n.criada_em)) + '</td>' +
       '<td>' + nf.esc(e.razao_social || '') + (e.cnpj ? '<small class="nf-sub">' + nf.esc(nf.formatarCnpj(e.cnpj)) + '</small>' : '') + '</td>' +
       '<td>' + nf.esc(n.destinatario) + (n.documento ? '<small class="nf-sub">' + nf.esc(nf.formatarDocumento(n.documento)) + '</small>' : '') + '</td>' +

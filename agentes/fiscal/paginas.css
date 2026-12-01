@@ -226,7 +226,11 @@
 .nf-filtros-painel[hidden]{display:none}
 .nf-filtros-painel .nf-atalhos,.nf-filtros-titulo{grid-column:1/-1}
 .nf-filtros-titulo{margin:0 0 -4px;font:600 13px/1.3 var(--font-core,'Sora',sans-serif);color:var(--fi-texto)}
-.nf-filtros-resumo{margin:12px 0 0;font-size:14px;color:var(--fi-texto-sec)}
+.nf-filtros-linha{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 14px;margin-top:10px}
+.nf-filtros-resumo{margin:0;font-size:14px;color:var(--fi-texto-sec)}
+.nf-por-pagina{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--fi-texto-sec)}
+.nf-por-pagina select{min-height:34px;padding:5px 10px;border:1.5px solid var(--fi-borda);border-radius:10px;background:var(--fi-branco);color:var(--fi-texto);font:600 13px/1.2 var(--font-core,'Sora',sans-serif)}
+.nf-por-pagina select:focus-visible{outline:2px solid var(--fi-acento);outline-offset:2px}
 .nf-menu-btn[disabled]{opacity:.45;cursor:not-allowed}
 /* Faixa das notas marcadas, logo acima da tabela (só aparece com alguma caixa marcada). */
 .nf-selecao{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:14px;padding:10px 14px;border-radius:14px;background:var(--fi-texto);color:var(--fi-branco)}
