@@ -20,7 +20,7 @@ import {
 import { openTestDb } from '../../_tests/fixtures.js'
 import { gerarCodigoDeAtivacao, mensagemDeAtivacao } from './ativacao.js'
 import type { CatalogoDeServicos } from './catalogo-servicos.js'
-import { processarMensagem, type ConversaDeps } from './conversa.js'
+import { processarMensagem, semAssinaturaDeAtendente, type ConversaDeps } from './conversa.js'
 import type { Parsed } from './interprete.js'
 import { tarefasDoAgente } from './tarefas.js'
 
@@ -122,6 +122,20 @@ async function ateAEtapa(etapa: 'boas_vindas_conferir', c = conversa()) {
   expect((await estadoDe(s)).etapa).toBe(etapa)
   return s
 }
+
+describe('assinatura do atendente (central multiatendente)', () => {
+  it('sai só a primeira linha em negrito, com texto depois', () => {
+    expect(semAssinaturaDeAtendente('*Ana Vitória | Fiscal*:\nSim')).toBe('Sim')
+    expect(semAssinaturaDeAtendente('*Ana Vitória | Fiscal*\n\nnota pra Maria, 10 reais')).toBe('nota pra Maria, 10 reais')
+    expect(semAssinaturaDeAtendente('  *João*: \r\nconfirmar ')).toBe('confirmar')
+    // Sem assinatura, ou negrito no meio do texto, nada muda.
+    expect(semAssinaturaDeAtendente('Sim')).toBe('Sim')
+    expect(semAssinaturaDeAtendente('nota pra *Maria*, 10 reais')).toBe('nota pra *Maria*, 10 reais')
+    expect(semAssinaturaDeAtendente('*urgente* nota pra Maria')).toBe('*urgente* nota pra Maria')
+    // Só a assinatura, sem texto depois: fica como veio.
+    expect(semAssinaturaDeAtendente('*Ana Vitória | Fiscal*:')).toBe('*Ana Vitória | Fiscal*:')
+  })
+})
 
 describe('ativação pelo WhatsApp', () => {
   it('ativar pelo número do dono', async () => {
@@ -295,6 +309,52 @@ describe('boas-vindas', () => {
       expect(rows[0].bv).toBe(false)
     })
   }
+
+  // Dellacont, 01/12/2026: a central multiatendente põe "*Ana Vitória | Fiscal*:" na primeira linha. "Sim", "Não"
+  // e o pedido caíam todos na mesma pergunta, para sempre, e o pedido se perdia.
+  it('central com assinatura do atendente: não, pedido no meio e sim saem do loop', async () => {
+    const assinado = (texto: string) => `*Ana Vitória | Fiscal*:\n${texto}`
+    const c = conversa({ 'nota pra Prontia, 150 reais': { intencao: 'emitir', tomador: 'Prontia', valor: '150' } })
+    const s = await ateAEtapa('boas_vindas_conferir', c)
+    await assinarTenant(admin.db, s.tenant.id, { status: 'paga' })
+    await criarModelo(admin.db, s.tenant.id, { nome: 'Prontia', documento: '52998224725', nomeTomador: 'Prontia Saúde' })
+    const antes = await contagens(s.tenant.id)
+
+    // "Não" com a assinatura (e "Não, …" com complemento) leva à correção, não à mesma pergunta.
+    const nao = await c.enviar(s.ownerPhone, assinado('Não'))
+    expect(nao).toContain(LINKS_DE_TESTE.conta)
+    expect(nao).not.toContain('Antes de emitir')
+    const naoComMotivo = await c.enviar(s.ownerPhone, assinado('Não é pela empresa da conta, é por outra'))
+    expect(naoComMotivo).toContain(LINKS_DE_TESTE.conta)
+    expect((await estadoDe(s)).etapa).toBe('boas_vindas_conferir')
+
+    // O pedido no meio da conferência fica guardado, sem IA e sem pedido ainda.
+    const guardado = await c.enviar(s.ownerPhone, assinado('nota pra Prontia, 150 reais'))
+    expect(guardado.startsWith('Antes de emitir, vamos terminar a configuração')).toBe(true)
+    expect(guardado).toContain('Guardei o seu pedido')
+    expect(c.ia.chamadas).toEqual([])
+    expect(await contagens(s.tenant.id)).toEqual(antes)
+
+    // "Sim" com a assinatura conclui e segue com o pedido guardado (a IA lê o pedido, não o "sim").
+    const resumo = await c.enviar(s.ownerPhone, assinado('Sim'))
+    expect((await estadoDe(s)).etapa).toBe('concluido')
+    expect(c.ia.chamadas).toEqual(['nota pra Prontia, 150 reais'])
+    expect(resumo).toContain('*Tomador:* Prontia Saúde')
+    expect(resumo).toContain('*Valor:* R$ 150,00')
+    expect(await contagens(s.tenant.id)).toEqual({ ...antes, pedidos: antes.pedidos + 1 })
+    expect(c.canais.whatsapps.some((m) => m.para === s.ownerPhone && m.texto.startsWith('Configuração confirmada'))).toBe(true)
+  })
+
+  it('pedido guardado há mais de um dia não volta com o sim', async () => {
+    let agora = new Date()
+    const c = conversa({}, () => agora)
+    const s = await ateAEtapa('boas_vindas_conferir', c)
+    await c.enviar(s.ownerPhone, 'nota pra Prontia, 150 reais')
+    agora = new Date(agora.getTime() + 25 * 3600_000)
+    expect(await c.enviar(s.ownerPhone, 'sim')).toMatch(/^Pronto! Agora/)
+    expect(c.ia.chamadas).toEqual([])
+    expect((await estadoDe(s)).etapa).toBe('concluido')
+  })
 
   it('pedido antes de concluir', async () => {
     const c = conversa()

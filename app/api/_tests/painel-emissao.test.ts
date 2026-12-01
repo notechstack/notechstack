@@ -540,3 +540,190 @@ describe('retenção pelo painel (16/11/2026)', () => {
     expect((nota.payload.tomador as Record<string, unknown>).endereco).toEqual(ENDERECO)
   })
 })
+
+describe('salvar este cliente pelo painel (01/12/2026)', () => {
+  type Modelo = {
+    id: string
+    nome: string
+    tomador_documento: string
+    tomador_nome: string
+    tomador_email: string | null
+    codigo_servico_nacional: string
+    descricao: string
+    tomador_endereco: Record<string, unknown> | null
+    created_from_invoice_id: string | null
+    origem: string
+  }
+  async function modelosDo(tenantId: string) {
+    const { rows } = await admin.db.query<Modelo>(
+      `select id, nome, tomador_documento, tomador_nome, tomador_email, codigo_servico_nacional, descricao, tomador_endereco,
+              created_from_invoice_id, origem
+         from nofiscal.fiscal_models where tenant_id = $1 order by created_at, nome`,
+      [tenantId],
+    )
+    return rows
+  }
+  const base = (tenantId: string) => ({
+    tenant_id: tenantId,
+    documento: '529.982.247-25',
+    nome: 'Maria Tomadora',
+    email: 'maria@tomador.test',
+    valor: '350,00',
+    codigo: '',
+    descricao: 'Honorários',
+  })
+
+  it('com a caixa marcada, a conferência avisa e a emissão grava o cliente como o do WhatsApp; o select já o traz', async () => {
+    const { dono, cliente } = await novoEscritorio()
+    const pedido = {
+      ...base(cliente.id),
+      salvar_cliente: true,
+      cliente_nome: '  Maria  ',
+      tomador_cep: '12900-000',
+      tomador_logradouro: 'Rua das Flores',
+      tomador_numero: '120',
+      tomador_bairro: 'Centro',
+      tomador_municipio: 'Bragança Paulista/SP',
+    }
+    const conferido = await chamar(dono, { ...pedido, acao: 'avulsa_conferir' })
+    expect(conferido.status).toBe(200)
+    expect(conferido.corpo.avisos).toContain('O cliente será salvo como Maria.')
+    expect(await modelosDo(cliente.id)).toHaveLength(0)
+
+    const emitida = await chamar(dono, { ...pedido, acao: 'avulsa_emitir', chave: randomUUID() })
+    expect(emitida.status).toBe(200)
+    const [modelo] = await modelosDo(cliente.id)
+    expect(emitida.corpo.cliente_salvo).toEqual({ id: modelo.id, nome: 'Maria', acao: 'criado', nome_pedido: null })
+    expect(modelo).toMatchObject({
+      nome: 'Maria',
+      tomador_documento: CPF,
+      tomador_nome: 'Maria Tomadora',
+      tomador_email: 'maria@tomador.test',
+      codigo_servico_nacional: '010701',
+      descricao: 'Honorários',
+      created_from_invoice_id: emitida.corpo.invoice_id,
+      origem: 'nota',
+      tomador_endereco: { cep: '12900000', logradouro: 'Rua das Flores', numero: '120', complemento: null, bairro: 'Centro', codigo_municipio: '3507605', uf: 'SP' },
+    })
+
+    // O select "Cliente" lista o novo, com o endereço nos campos do formulário.
+    const lista = await chamar(dono, { acao: 'modelos', tenant_id: cliente.id })
+    expect(lista.corpo.modelos).toEqual([
+      {
+        id: modelo.id,
+        nome: 'Maria',
+        documento: CPF,
+        nome_tomador: 'Maria Tomadora',
+        email: 'maria@tomador.test',
+        codigo: '010701',
+        descricao: 'Honorários',
+        valor_padrao: null,
+        endereco: { cep: '12900000', logradouro: 'Rua das Flores', numero: '120', complemento: '', bairro: 'Centro', municipio: 'Bragança Paulista/SP' },
+      },
+    ])
+  })
+
+  it('nome em branco = o nome do tomador, cortado em 60; nome escrito acima de 60 é recusado', async () => {
+    const { dono, cliente } = await novoEscritorio()
+    const longo = 'Empresa de Nome Muito Comprido Serviços Administrativos e Contábeis Ltda'
+    const recusado = await chamar(dono, { ...base(cliente.id), nome: longo, salvar_cliente: true, cliente_nome: longo, acao: 'avulsa_conferir' })
+    expect(recusado.corpo).toMatchObject({ campo: 'cliente_nome', error: { code: 'VALIDATION_FAILED' } })
+
+    await chamar(dono, { ...base(cliente.id), nome: longo, salvar_cliente: true, cliente_nome: '', acao: 'avulsa_emitir', chave: randomUUID() })
+    const [modelo] = await modelosDo(cliente.id)
+    expect(modelo.nome).toBe(longo.slice(0, 60).trim())
+    expect(modelo.tomador_nome).toBe(longo)
+  })
+
+  it('sem a caixa, a nota sai e nenhum cliente é salvo', async () => {
+    const { dono, cliente } = await novoEscritorio()
+    const conferido = await chamar(dono, { ...base(cliente.id), acao: 'avulsa_conferir' })
+    expect((conferido.corpo.avisos as string[]).some((a) => a.includes('salvo'))).toBe(false)
+    const emitida = await chamar(dono, { ...base(cliente.id), salvar_cliente: false, cliente_nome: 'Maria', acao: 'avulsa_emitir', chave: randomUUID() })
+    expect(emitida.status).toBe(200)
+    expect('cliente_salvo' in emitida.corpo).toBe(false)
+    expect(await notasDoTenant(cliente.id)).toHaveLength(1)
+    expect(await modelosDo(cliente.id)).toHaveLength(0)
+  })
+
+  it('tomador não informado nunca vira cliente salvo, mesmo com a marca', async () => {
+    const { dono, cliente } = await novoEscritorio()
+    const emitida = await chamar(dono, {
+      tenant_id: cliente.id,
+      tomador_nao_informado: true,
+      valor: '150,00',
+      codigo: '',
+      descricao: 'Consulta',
+      salvar_cliente: true,
+      cliente_nome: 'Consumidor',
+      acao: 'avulsa_emitir',
+      chave: randomUUID(),
+    })
+    expect(emitida.status).toBe(200)
+    expect('cliente_salvo' in emitida.corpo).toBe(false)
+    expect(await notasDoTenant(cliente.id)).toHaveLength(1)
+    expect(await modelosDo(cliente.id)).toHaveLength(0)
+  })
+
+  it('documento já salvo: atualiza aquele cliente (mantém o nome e o valor padrão), sem duplicar', async () => {
+    const { dono, cliente } = await novoEscritorio()
+    await criarModelo(admin.db, cliente.id, { nome: 'Maria do Zap', documento: CPF, nomeTomador: 'Maria T', email: null, descricao: 'Antiga', valorPadrao: '200.00' })
+    const pedido = { ...base(cliente.id), salvar_cliente: true, cliente_nome: 'Maria Tomadora' }
+    const conferido = await chamar(dono, { ...pedido, acao: 'avulsa_conferir' })
+    expect(conferido.corpo.avisos).toContain('Este cliente já está salvo como Maria do Zap: os dados dele serão atualizados com os desta nota.')
+
+    const chave = randomUUID()
+    const emitida = await chamar(dono, { ...pedido, acao: 'avulsa_emitir', chave })
+    const modelos = await modelosDo(cliente.id)
+    expect(modelos).toHaveLength(1)
+    expect(emitida.corpo.cliente_salvo).toEqual({ id: modelos[0].id, nome: 'Maria do Zap', acao: 'atualizado', nome_pedido: 'Maria Tomadora' })
+    expect(modelos[0]).toMatchObject({
+      nome: 'Maria do Zap',
+      tomador_nome: 'Maria Tomadora',
+      tomador_email: 'maria@tomador.test',
+      descricao: 'Honorários',
+      created_from_invoice_id: emitida.corpo.invoice_id,
+    })
+    const { rows } = await admin.db.query<{ v: string }>('select valor_padrao::text as v from nofiscal.fiscal_models where id = $1', [modelos[0].id])
+    expect(rows[0].v).toBe('200.00')
+
+    // Repetir a mesma chave (clique duplo) devolve a mesma nota e continua um cliente só.
+    const antes = (await notasDoTenant(cliente.id)).length // a nota desta emissão e a de origem do modelo do fixture
+    await chamar(dono, { ...pedido, acao: 'avulsa_emitir', chave })
+    expect(await notasDoTenant(cliente.id)).toHaveLength(antes)
+    expect(await modelosDo(cliente.id)).toHaveLength(1)
+  })
+
+  it('nome já usado por outro cliente: salva como "Nome (2)" e avisa antes; nunca sobrescreve o outro', async () => {
+    const { dono, cliente } = await novoEscritorio()
+    await criarModelo(admin.db, cliente.id, { nome: 'maria', documento: CNPJ_TOMADOR, nomeTomador: 'Maria Comércio Ltda' })
+    const pedido = { ...base(cliente.id), salvar_cliente: true, cliente_nome: 'Maria' }
+    const conferido = await chamar(dono, { ...pedido, acao: 'avulsa_conferir' })
+    expect(conferido.corpo.avisos).toContain('Já existe outro cliente salvo como Maria. Este será salvo como Maria (2).')
+    const emitida = await chamar(dono, { ...pedido, acao: 'avulsa_emitir', chave: randomUUID() })
+    expect(emitida.corpo.cliente_salvo).toMatchObject({ nome: 'Maria (2)', acao: 'criado', nome_pedido: 'Maria' })
+    const modelos = await modelosDo(cliente.id)
+    expect(modelos.map((m) => [m.nome, m.tomador_documento])).toEqual([
+      ['maria', CNPJ_TOMADOR],
+      ['Maria (2)', CPF],
+    ])
+  })
+
+  it('isolamento: o cliente fica na empresa da nota; outra empresa e outra conta não o veem nem gravam por ela', async () => {
+    const a = await novoEscritorio()
+    const b = await novoEscritorio()
+    // O mesmo documento já salvo na conta B não conta como "já salvo" na conta A.
+    await criarModelo(admin.db, b.cliente.id, { nome: 'Maria B', documento: CPF, nomeTomador: 'Maria na B' })
+    const emitida = await chamar(a.dono, { ...base(a.cliente.id), salvar_cliente: true, cliente_nome: 'Maria', acao: 'avulsa_emitir', chave: randomUUID() })
+    expect(emitida.corpo.cliente_salvo).toMatchObject({ nome: 'Maria', acao: 'criado' })
+    expect((await modelosDo(b.cliente.id)).map((m) => [m.nome, m.tomador_nome])).toEqual([['Maria B', 'Maria na B']])
+    // Nem na empresa principal da conta A.
+    expect(await modelosDo(a.e.mae.tenant.id)).toHaveLength(0)
+
+    // O dono da B não lista nem emite (e salva) pela empresa da A.
+    expect((await chamar(b.dono, { acao: 'modelos', tenant_id: a.cliente.id })).status).toBe(404)
+    const alheia = await chamar(b.dono, { ...base(a.cliente.id), salvar_cliente: true, cliente_nome: 'Intrusa', acao: 'avulsa_emitir', chave: randomUUID() })
+    expect(alheia.corpo).toMatchObject({ campo: 'tenant_id' })
+    expect((await modelosDo(a.cliente.id)).map((m) => m.nome)).toEqual(['Maria'])
+  })
+})

@@ -471,7 +471,6 @@
      empresa, inclusive a do escritório, ficam numa linha de Minhas empresas. Contas Inicial/Pro não passam daqui. */
   // 'guias' só aparece com o módulo Guias ligado (guias.js mostra o botão quando a API diz que está ligado).
   var ABAS = ['dados', 'empresas', 'emitir', 'relatorios', 'nfe', 'api', 'guias'];
-  var MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
   var SITUACAO = {
     pronta: ['Pronta', 'ok'],
     falta_certificado: ['Falta certificado A1', ''],
@@ -486,7 +485,7 @@
     cancel_requested: ['Cancelamento pedido', ''], cancelled: ['Cancelada', 'off'], skipped: ['Não emitida', 'off']
   };
   var BOTAO_FAIXA = ' <button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-ir-faixa>Trocar faixa</button>';
-  var ec = { aba: null, acao: null, seletor: null, relCarregado: false, relPedido: 0, faixa: null };
+  var ec = { aba: null, acao: null, seletor: null, relCarregado: false, faixa: null };
   var moldeSeletor = $('fa-emp-seletor').cloneNode(true);
 
   function escritorio() { return st.estado && st.estado.escritorio ? st.estado.escritorio : null; }
@@ -1089,35 +1088,17 @@
     });
   }
 
-  /* ---------- Relatórios ---------- */
-  function mesAtual() {
-    var p = {};
-    new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' })
-      .formatToParts(new Date()).forEach(function (x) { p[x.type] = x.value; });
-    return p.year + '-' + p.month;
-  }
-  function nomeMes(mes) {
-    var m = /^(\d{4})-(\d{2})$/.exec(mes || '');
-    return m ? MESES[Number(m[2]) - 1] + ' de ' + m[1] : mes;
-  }
+  /* ---------- Relatórios (NFS-e) ----------
+     Busca, período, paginação, seleção e .zip em lote ficam em notas-lista.js (/v1/fiscal/relatorio); aqui só a linha
+     da tabela, os totais e os botões PDF/XML de cada nota. */
+  var rel = window.contaNotas.criar({
+    tipo: 'nfse', prefixo: 'fa-rel', aviso: 'fa-aviso-rel', vazio: 'fa-rel-vazio', rolagem: 'fa-rel-rolagem', corpo: 'fa-notas-linhas',
+    placeholder: 'Tomador, descrição, CNPJ/CPF ou número da nota',
+    situacoes: [['emitida', 'Emitidas'], ['cancelada', 'Canceladas'], ['recusada', 'Recusadas'], ['na_fila', 'Na fila'], ['nao_emitida', 'Não emitidas']],
+    linha: linhaNota, aoDesenhar: desenharTotais
+  });
   function preencherFiltros(x) {
-    var sel = $('fa-rel-mes');
-    if (!sel.options.length) {
-      var p = mesAtual().split('-'), ano = Number(p[0]), mes = Number(p[1]);
-      for (var i = 0; i < 24; i++) {
-        var v = ano + '-' + (mes < 10 ? '0' : '') + mes;
-        var o = document.createElement('option');
-        o.value = v; o.textContent = nomeMes(v);
-        sel.appendChild(o);
-        mes -= 1;
-        if (mes === 0) { mes = 12; ano -= 1; }
-      }
-    }
-    var emp = $('fa-rel-empresa'), antes = emp.value;
-    emp.innerHTML = '<option value="">Todas as empresas</option>' + x.empresas.map(function (e) {
-      return '<option value="' + nf.esc(e.tenant_id) + '">' + nf.esc(nomeEmpresa(e)) + '</option>';
-    }).join('');
-    emp.value = empresaPorId(antes) ? antes : '';
+    rel.empresas(x.empresas.map(function (e) { return { tenant_id: e.tenant_id, nome: nomeEmpresa(e) }; }));
   }
   function valorTexto(v) {
     var n = Number(v);
@@ -1130,59 +1111,49 @@
     return '<li class="nf-entrega nf-entrega--' + (ok ? 'ok' : 'falhou') + '"><span aria-hidden="true">' + (ok ? '✓' : '✗') + '</span> ' +
       nf.esc(destino) + ' <small>' + (e.canal === 'whatsapp' ? 'WhatsApp' : 'e-mail') + ' · ' + (ok ? 'enviado' : 'falhou') + '</small></li>';
   }
-  function linhaNota(n) {
+  function linhaNota(n, celulaAcoes) {
     var emp = n.empresa || {}, tom = n.tomador || {};
     var entregas = n.entregas && n.entregas.length ? '<ul class="nf-entregas">' + n.entregas.map(linhaEntrega).join('') + '</ul>' : '—';
-    var pdf = n.tem_pdf
-      ? '<button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-pdf="' + nf.esc(n.invoice_id) + '" aria-label="' +
-        nf.esc('Baixar o PDF da nota' + (n.numero ? ' ' + n.numero : '') + (tom.nome ? ' de ' + tom.nome : '')) + '">PDF</button>'
-      : '—';
-    return '<tr><td class="nf-nowrap">' + nf.esc(nf.dataBR(n.emitida_em || n.criada_em)) + '</td>' +
+    var qual = 'a nota' + (n.numero ? ' ' + n.numero : '') + (tom.nome ? ' de ' + tom.nome : '');
+    var botoes = n.tem_pdf
+      ? '<button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-pdf="' + nf.esc(n.invoice_id) + '" aria-label="' + nf.esc('Baixar o PDF d' + qual) + '">PDF</button>' +
+        '<button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-xml="' + nf.esc(n.invoice_id) + '" aria-label="' + nf.esc('Baixar o XML d' + qual) + '">XML</button>'
+      : '';
+    return '<tr>' + celulaAcoes(n.invoice_id, !!n.tem_pdf, qual, botoes) +
+      '<td class="nf-nowrap">' + nf.esc(nf.dataBR(n.emitida_em || n.criada_em)) + '</td>' +
+      '<td class="nf-nowrap">' + nf.esc(n.numero ? String(n.numero) : '—') + '</td>' +
       '<td>' + nf.esc(emp.razao_social || '') + (emp.cnpj ? '<small class="nf-sub">' + nf.esc(nf.formatarCnpj(emp.cnpj)) + '</small>' : '') + '</td>' +
       '<td>' + nf.esc(tom.nome || '—') + (tom.documento ? '<small class="nf-sub">' + nf.esc(nf.formatarDocumento(tom.documento)) + '</small>' : '') + '</td>' +
       '<td class="nf-desc">' + nf.esc(n.descricao || '—') + '</td>' +
       '<td class="nf-nowrap">' + nf.esc(n.codigo_tributacao ? nf.formatarCodigo(n.codigo_tributacao) : '—') + '</td>' +
       '<td class="nf-num nf-nowrap">' + nf.esc(valorTexto(n.valor)) + '</td>' +
       '<td>' + pill(SITUACAO_NOTA[n.situacao] || [n.situacao || '—', '']) + (n.motivo ? '<small class="nf-sub">' + nf.esc(n.motivo) + '</small>' : '') + '</td>' +
-      '<td>' + entregas + '</td><td>' + pdf + '</td></tr>';
+      '<td>' + entregas + '</td></tr>';
   }
-  function desenharRelatorio(d, mes) {
+  /* Totais do período e do filtro (a situação escolhida não muda os totais). */
+  function desenharTotais(d) {
     var t = d.totais || {};
     $('fa-rel-emitidas').textContent = String(t.emitidas || 0);
     $('fa-rel-valor').textContent = nf.reais(Math.round(Number(t.valor_emitido || 0) * 100));
     $('fa-rel-recusadas').textContent = String(t.recusadas || 0);
     $('fa-rel-fila').textContent = String(t.na_fila || 0);
-    var notas = Array.isArray(d.notas) ? d.notas : [];
-    $('fa-rel-vazio').textContent = 'Nenhuma nota em ' + nomeMes(mes);
-    $('fa-rel-vazio').hidden = notas.length > 0;
-    $('fa-rel-rolagem').hidden = notas.length === 0;
-    $('fa-notas-linhas').innerHTML = notas.map(linhaNota).join('');
   }
   function carregarRelatorio() {
     ec.relCarregado = true;
-    var mes = $('fa-rel-mes').value || mesAtual(), tenant = $('fa-rel-empresa').value;
-    var corpo = { acao: 'relatorio', mes: mes };
-    if (tenant) corpo.tenant_id = tenant;
-    var pedido = ++ec.relPedido;
-    nf.aviso($('fa-aviso-rel'), '');
-    $('fa-rel-rolagem').setAttribute('aria-busy', 'true');
-    return nf.funcao('fiscal-conta', corpo).then(function (r) {
-      if (pedido !== ec.relPedido) return; // chegou depois de outro filtro
-      $('fa-rel-rolagem').removeAttribute('aria-busy');
-      if (r.ok) { desenharRelatorio(r.dados, mes); return; }
-      if (r.status === 401) return;
-      nf.aviso($('fa-aviso-rel'), nf.esc(r.mensagem || GENERICO), 'erro');
-    });
+    return rel.carregar();
   }
-  function baixarPdf(botao) {
-    var id = botao.getAttribute('data-pdf');
+  /* PDF (DANFSe, /v1/fiscal/nota-pdf) ou XML (/v1/fiscal/relatorio?baixar=xml) de uma nota. */
+  function baixarDaNota(botao) {
+    var xml = botao.hasAttribute('data-xml');
+    var id = botao.getAttribute(xml ? 'data-xml' : 'data-pdf');
     nf.ocupado(botao, true, '…');
     nf.aviso($('fa-aviso-rel'), '');
-    nf.appArquivo('/v1/fiscal/nota-pdf', { invoice_id: id }).then(function (r) {
+    var pedido = xml ? nf.appArquivo('/v1/fiscal/relatorio', { baixar: 'xml', invoice_id: id }) : nf.appArquivo('/v1/fiscal/nota-pdf', { invoice_id: id });
+    pedido.then(function (r) {
       nf.ocupado(botao, false);
-      if (r.ok && r.blob) { nf.baixarArquivo(r.blob, r.nome || 'nfse-' + id + '.pdf'); return; }
+      if (r.ok && r.blob) { nf.baixarArquivo(r.blob, r.nome || 'nfse-' + id + (xml ? '.xml' : '.pdf')); return; }
       if (r.status === 401) return;
-      nf.aviso($('fa-aviso-rel'), r.status === 404 ? 'O PDF desta nota não está disponível.' : nf.esc(r.mensagem || GENERICO), 'erro');
+      nf.aviso($('fa-aviso-rel'), r.status === 404 ? 'O ' + (xml ? 'XML' : 'PDF') + ' desta nota não está disponível.' : nf.esc(r.mensagem || GENERICO), 'erro');
     });
   }
 
@@ -1193,7 +1164,7 @@
   var EMISSAO = '/v1/fiscal/emissao';
   var em = { carregado: false, empresas: [], modelos: {}, pedidoModelos: 0, seletor: null, pedido: null, chave: null, lote: null };
   var moldeSeletorAvulsa = $('fa-av-seletor').cloneNode(true);
-  var CAMPO_AVULSA = { tenant_id: 'fa-av-empresa', documento: 'fa-av-documento', nome: 'fa-av-nome', email: 'fa-av-email', valor: 'fa-av-valor', codigo: 'fa-av-codigo', descricao: 'fa-av-descricao', informacoes_complementares: 'fa-av-info', competencia: 'fa-av-competencia', municipio_prestacao: 'fa-av-local', obra: 'fa-av-obra', endereco: 'fa-av-end', locacao: 'fa-av-loc', aliquota_iss: 'fa-av-aliquota-iss', inss: 'fa-av-inss', retencao: 'fa-av-retem-iss', exterior: 'fa-av-ext', exportacao: 'fa-av-exp', nbs: 'fa-av-exp-nbs' };
+  var CAMPO_AVULSA = { tenant_id: 'fa-av-empresa', documento: 'fa-av-documento', nome: 'fa-av-nome', email: 'fa-av-email', valor: 'fa-av-valor', codigo: 'fa-av-codigo', descricao: 'fa-av-descricao', informacoes_complementares: 'fa-av-info', competencia: 'fa-av-competencia', municipio_prestacao: 'fa-av-local', obra: 'fa-av-obra', endereco: 'fa-av-end', locacao: 'fa-av-loc', aliquota_iss: 'fa-av-aliquota-iss', inss: 'fa-av-inss', retencao: 'fa-av-retem-iss', exterior: 'fa-av-ext', exportacao: 'fa-av-exp', nbs: 'fa-av-exp-nbs', cliente_nome: 'fa-av-salvar-nome' };
   var retAv = formRetencao('fa-av', { inssLivre: true, aoMudar: function () { if (!$('fa-av-resumo').hidden) fecharResumoAvulsa(); } });
   var BOTAO_RELATORIOS = ' <button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-ir-aba="relatorios">Ver em Relatórios</button>';
 
@@ -1282,6 +1253,7 @@
   function carregarModelos(emp) {
     var sel = $('fa-av-modelo');
     sel.innerHTML = '<option value="">Cliente novo</option>';
+    atualizarSalvarCliente();
     if (!emp) return;
     var pedido = ++em.pedidoModelos;
     var lista = em.modelos[emp.tenant_id]
@@ -1317,6 +1289,7 @@
       $('fa-av-retencao').style.display = ext ? 'none' : '';
     }
     if (ext) CAMPOS_DO_ENDERECO.forEach(function (k) { $('fa-av-end-' + k).value = ''; });
+    atualizarSalvarCliente();
   }
   function atualizarSemTomador() {
     var sem = semTomadorAvulsa();
@@ -1330,6 +1303,28 @@
       $('fa-av-modelo').value = '';
     }
     $('fa-av-modelo').disabled = sem;
+    atualizarSalvarCliente();
+  }
+  /*
+   * "Salvar este cliente" (01/12/2026): só com "Cliente novo" e CPF/CNPJ (sem tomador e exterior nunca viram cliente
+   * salvo). Marcada por padrão; o nome segue o do cliente até a pessoa mexer nele.
+   */
+  var nomeSalvoEditado = false;
+  function salvarClienteVisivel() { return $('fa-av-modelo').value === '' && !semTomadorAvulsa() && !exteriorAvulsa(); }
+  function atualizarSalvarCliente() {
+    var vis = salvarClienteVisivel();
+    $('fa-av-salvar-caixa').style.display = vis ? '' : 'none';
+    $('fa-av-salvar-campo').style.display = vis && $('fa-av-salvar').checked ? '' : 'none';
+    $('fa-av-salvar').setAttribute('aria-expanded', vis && $('fa-av-salvar').checked ? 'true' : 'false');
+  }
+  function sugerirNomeSalvo() {
+    if (!nomeSalvoEditado) $('fa-av-salvar-nome').value = nf.texto($('fa-av-nome').value).slice(0, 60).trim();
+  }
+  function reiniciarSalvarCliente() {
+    $('fa-av-salvar').checked = true;
+    $('fa-av-salvar-nome').value = '';
+    nomeSalvoEditado = false;
+    atualizarSalvarCliente();
   }
   function escolherModelo() {
     var emp = empresaDaEmissao($('fa-av-empresa').value);
@@ -1345,7 +1340,9 @@
     CAMPOS_DA_OBRA.forEach(function (k) { $('fa-av-obra-' + k).value = ''; });
     Object.keys(CAMPOS_DO_IMOVEL).forEach(function (k) { $('fa-av-loc-' + CAMPOS_DO_IMOVEL[k]).value = ''; });
     Object.keys(CAMPOS_DO_BEM).forEach(function (k) { $('fa-av-loc-' + CAMPOS_DO_BEM[k]).value = ''; });
-    CAMPOS_DO_ENDERECO.forEach(function (k) { $('fa-av-end-' + k).value = ''; });
+    // Endereço salvo no cliente (escrito no painel ou importado): volta nos campos; sem ele, em branco.
+    CAMPOS_DO_ENDERECO.forEach(function (k) { $('fa-av-end-' + k).value = m && m.endereco ? (m.endereco[k] || '') : ''; });
+    reiniciarSalvarCliente();
     contarInfoAvulsa();
     prepararSeletorAvulsa(m ? m.codigo : (emp ? emp.codigo_servico_nacional : ''), emp && emp.tenant_id);
   }
@@ -1383,6 +1380,11 @@
     if (!$('fa-av-loc-imovel').hidden) Object.keys(CAMPOS_DO_IMOVEL).forEach(function (k) { corpo['locacao_' + k] = $('fa-av-loc-' + CAMPOS_DO_IMOVEL[k]).value; });
     if (!$('fa-av-loc-bem').hidden) Object.keys(CAMPOS_DO_BEM).forEach(function (k) { corpo[k] = $('fa-av-loc-' + CAMPOS_DO_BEM[k]).value; });
     CAMPOS_DO_ENDERECO.forEach(function (k) { corpo['tomador_' + k] = $('fa-av-end-' + k).value; });
+    // Salvar este cliente: só com a caixa à vista e marcada (cliente novo, com CPF/CNPJ).
+    if (salvarClienteVisivel() && $('fa-av-salvar').checked) {
+      corpo.salvar_cliente = true;
+      corpo.cliente_nome = $('fa-av-salvar-nome').value;
+    }
     // Cliente no exterior: NIF (ou motivo), endereço no exterior e os dados de comércio exterior; sem CPF/CNPJ, endereço
     // no Brasil nem retenção.
     if (exteriorAvulsa()) {
@@ -1512,6 +1514,13 @@
     $('fa-form-avulsa').hidden = false;
     em.pedido = null; em.chave = null;
   }
+  function textoDoClienteSalvo(pedido, d) {
+    if (!pedido.salvar_cliente) return '';
+    var c = d && d.cliente_salvo;
+    if (!c) return ' O cliente não foi salvo agora; salve pelo WhatsApp ou tente de novo na próxima nota.';
+    if (c.acao === 'atualizado') return ' O cliente salvo ' + c.nome + ' foi atualizado com os dados desta nota.';
+    return ' Cliente salvo como ' + c.nome + (c.nome_pedido ? ' (já havia outro ' + c.nome_pedido + ')' : '') + '.';
+  }
   function emitirAvulsa() {
     if (!em.pedido || !em.chave) return;
     var pedido = em.pedido, corpo = {};
@@ -1524,6 +1533,9 @@
       nf.ocupado(botao, false);
       if (r.ok) {
         fecharResumoAvulsa();
+        // Cliente salvo: a lista da empresa é buscada de novo, e o select já mostra o novo cliente.
+        var salvo = r.dados && r.dados.cliente_salvo;
+        if (salvo) { delete em.modelos[pedido.tenant_id]; carregarModelos(empresaDaEmissao(pedido.tenant_id)); }
         $('fa-av-modelo').value = '';
         escolherModelo();
         var empAtual = empresaDaEmissao($('fa-av-empresa').value);
@@ -1537,7 +1549,7 @@
         }
         nf.aviso($('fa-aviso-emitir'), nf.esc(pedido.tomador_nao_informado
           ? 'Nota sem tomador na fila da Sefin. Em instantes ela é autorizada.'
-          : 'Nota de ' + nf.texto(pedido.nome) + ' na fila da Sefin. Em instantes ela é autorizada, e o cliente com e-mail recebe a nota.') + BOTAO_RELATORIOS, 'ok');
+          : 'Nota de ' + nf.texto(pedido.nome) + ' na fila da Sefin. Em instantes ela é autorizada, e o cliente com e-mail recebe a nota.' + textoDoClienteSalvo(pedido, r.dados)) + BOTAO_RELATORIOS, 'ok');
         var aviso = $('fa-aviso-emitir');
         if (typeof aviso.scrollIntoView === 'function') aviso.scrollIntoView({ block: 'nearest' });
         return;
@@ -1643,6 +1655,9 @@
 
   $('fa-av-empresa').addEventListener('change', trocarEmpresaDaEmissao);
   $('fa-av-modelo').addEventListener('change', escolherModelo);
+  $('fa-av-nome').addEventListener('input', sugerirNomeSalvo);
+  $('fa-av-salvar-nome').addEventListener('input', function () { nomeSalvoEditado = true; });
+  $('fa-av-salvar').addEventListener('change', atualizarSalvarCliente);
   $('fa-form-avulsa').addEventListener('submit', conferirAvulsa);
   $('fa-av-sem-tomador').addEventListener('change', function () { fecharResumoAvulsa(); atualizarSemTomador(); });
   $('fa-av-exterior').addEventListener('change', function () { fecharResumoAvulsa(); atualizarExterior(); });
@@ -1723,11 +1738,9 @@
   $('fa-form-emp-cert').addEventListener('submit', enviarCertEmpresa);
   $('fa-form-emp-fiscal').addEventListener('submit', salvarFiscalEmpresa);
   $('fa-desativar-sim').addEventListener('click', function () { if (ec.acao) ativarEmpresa(ec.acao.empresa, false, $('fa-desativar-sim')); });
-  $('fa-rel-mes').addEventListener('change', carregarRelatorio);
-  $('fa-rel-empresa').addEventListener('change', carregarRelatorio);
   $('fa-notas-linhas').addEventListener('click', function (ev) {
-    var b = ev.target.closest && ev.target.closest('button[data-pdf]');
-    if (b) baixarPdf(b);
+    var b = ev.target.closest && ev.target.closest('button[data-pdf],button[data-xml]');
+    if (b) baixarDaNota(b);
   });
 
   /* ---------- ligações ---------- */
@@ -1749,8 +1762,10 @@
   $('fa-apagar-nao').addEventListener('click', function () { $('fa-confirmar-apagar').hidden = true; $('fa-apagar').hidden = false; });
   $('fa-apagar-texto').addEventListener('input', function () { $('fa-apagar-sim').disabled = $('fa-apagar-texto').value !== 'APAGAR'; });
   $('fa-apagar-sim').addEventListener('click', apagar);
-  $('fa-sair').addEventListener('click', function () { nf.sessao.limpar(); st.estado = null; telaLogin(); });
-  window.addEventListener('nofiscal:sessao-vencida', function () { telaLogin('Sua sessão venceu. Entre de novo com o código no e-mail.', 'info'); });
+  /* Outra conta pode entrar em seguida: as notas da anterior saem da tela. */
+  function esquecerRelatorio() { ec.relCarregado = false; rel.invalidar(); }
+  $('fa-sair').addEventListener('click', function () { nf.sessao.limpar(); st.estado = null; esquecerRelatorio(); telaLogin(); });
+  window.addEventListener('nofiscal:sessao-vencida', function () { esquecerRelatorio(); telaLogin('Sua sessão venceu. Entre de novo com o código no e-mail.', 'info'); });
 
   if (nf.sessao.ler()) carregar(); else telaLogin();
 })();

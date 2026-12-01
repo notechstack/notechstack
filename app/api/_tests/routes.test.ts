@@ -59,7 +59,8 @@ describe('rotas do Nó Fiscal', () => {
     // A NF-e pelo painel (17/11/2026, .design/agente-fiscal-nfe.md) também só cria a nota na fila e lê o XML autorizado;
     // o A1 da própria empresa é lido pelo worker por `read_certificate`, e a rota nunca recebe certificado.
     // O módulo Guias (19/11/2026) assina URLs do Storage para os PDFs das guias e serve o link /g/<token>; nenhuma das
-    // duas rotas recebe arquivo nem toca no A1.
+    // duas rotas recebe arquivo nem toca no A1. As tabelas de notas do painel (01/12/2026, relatorio-notas.ts) só leem o
+    // XML das notas emitidas (lista, XML da NFS-e e .zip em partes).
     const ONBOARDING_CERTIFICATE = 'api/v1/onboarding/certificate.ts'
     expect(functionFiles()).toEqual([
       'api/internal/nfse-worker.ts',
@@ -69,6 +70,7 @@ describe('rotas do Nó Fiscal', () => {
       'api/v1/fiscal/guias.ts',
       'api/v1/fiscal/nfe.ts',
       'api/v1/fiscal/nota-pdf.ts',
+      'api/v1/fiscal/relatorio.ts',
       'api/v1/nfse.ts',
       'api/v1/onboarding/ativacao.ts',
       ONBOARDING_CERTIFICATE,
