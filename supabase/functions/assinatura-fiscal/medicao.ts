@@ -134,7 +134,7 @@ export type CobrancaPaga = {
   /** Os planos de fiscal_subscriptions.plano (core.ts, PlanoAssinatura; repetido aqui porque core.ts importa este arquivo). */
   plano: "inicial" | "pro" | "escritorio_5" | "escritorio_20" | "escritorio_50" | "escritorio_1000" | "escritorio_10000";
   /** O Escritório é só mensal. */
-  ciclo: "mensal" | "anual";
+  ciclo: "mensal" | "semestral" | "anual";
 };
 
 const NOME_PLANO: Record<CobrancaPaga["plano"], string> = {

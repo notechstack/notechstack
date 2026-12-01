@@ -21,8 +21,9 @@
     'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
   var PLANOS = {
     // anual: o ano inteiro com 20% off, cobrado de uma vez (assinatura-fiscal/core.ts, centavosAnuais).
-    inicial: { nome: 'Inicial', centavos: 4900, anual: 47040, notas: 20 },
-    pro: { nome: 'Pro', centavos: 12900, anual: 123840, notas: 100 }
+    // semestral (01/12/2026): 6 meses de uma vez, 10% off no Inicial e 15% no Pro (core.ts, centavosSemestrais).
+    inicial: { nome: 'Inicial', centavos: 4900, semestral: 26460, anual: 47040, notas: 20 },
+    pro: { nome: 'Pro', centavos: 12900, semestral: 65790, anual: 123840, notas: 100 }
   };
 
   /* ---------- funções puras ---------- */
@@ -110,10 +111,11 @@
     var t = n % 1 === 0 ? String(n) : n.toFixed(2).replace('.', ',');
     return 'R$ ' + t.replace(/^\d+/, function (i) { return i.replace(/\B(?=(\d{3})+$)/g, '.'); });
   }
-  /** No anual, `centavos` é o preço do ano. */
+  /** No anual, `centavos` é o preço do ano; no semestral, o do semestre. */
   function rotuloPlano(codigo, centavos, ciclo) {
     var p = PLANOS[codigo] || PLANOS.inicial;
     if (ciclo === 'anual') return 'Plano ' + p.nome + ' anual · ' + reais(centavos == null ? p.anual : centavos) + '/ano · 7 dias grátis';
+    if (ciclo === 'semestral') return 'Plano ' + p.nome + ' semestral · ' + reais(centavos == null ? p.semestral : centavos) + '/semestre · 7 dias grátis';
     return 'Plano ' + p.nome + ' · ' + reais(centavos == null ? p.centavos : centavos) + '/mês · 7 dias grátis';
   }
   function planoDaUrl(search) {
@@ -121,7 +123,8 @@
     return p === 'pro' ? 'pro' : 'inicial';
   }
   function cicloDaUrl(search) {
-    return new URLSearchParams(search || '').get('ciclo') === 'anual' ? 'anual' : 'mensal';
+    var c = new URLSearchParams(search || '').get('ciclo');
+    return c === 'anual' || c === 'semestral' ? c : 'mensal';
   }
   /* Titular legível do subject que a rota do A1 devolve ("CN=NOME:CNPJ, C=BR, ..."). */
   function titular(subject) {

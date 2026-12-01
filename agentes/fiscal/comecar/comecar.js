@@ -84,9 +84,9 @@
   var st = {
     escritorio: modoEscritorio,
     plano: modoEscritorio ? faixaInicial() : nf.planoDaUrl(location.search),
-    // mensal | anual (toggle da LP); o anual não aceita cupom. O Escritório também tem anual desde 13/11/2026.
+    // mensal | semestral | anual (toggle da LP); semestral e anual não aceitam cupom. O Escritório tem os três.
     ciclo: cicloInicial(),
-    confirmarSemTeste: false, // anual sem teste: o servidor pede confirmação antes de cobrar o ano
+    confirmarSemTeste: false, // semestral/anual sem teste: o servidor pede confirmação antes de cobrar o período
     etapa: 0,
     maxEtapa: 0,             // etapa mais adiantada já aberta: até ela a trilha deixa voltar
     tenantId: null,
@@ -131,11 +131,13 @@
   /* Link com plano manda no ciclo (sem ?ciclo= é mensal); sem plano no link (retomada), vale o guardado. */
   function cicloInicial() {
     var q = new URLSearchParams(location.search);
-    var c = q.get('plano') ? nf.cicloDaUrl(location.search) : (cicloGuardado.ler() === 'anual' ? 'anual' : 'mensal');
-    if (c === 'anual') cicloGuardado.gravar('anual'); else cicloGuardado.apagar();
+    var c = q.get('plano') ? nf.cicloDaUrl(location.search) : P.ciclo(cicloGuardado.ler());
+    if (c !== 'mensal') cicloGuardado.gravar(c); else cicloGuardado.apagar();
     return c;
   }
-  function anual() { return st.ciclo === 'anual'; }
+  /** Semestral ou anual (01/12/2026): o período cobrado de uma vez, com desconto, sem cupom e com o Guias à parte. */
+  function anual() { return st.ciclo !== 'mensal'; }
+  function cicloInfo() { return P.CICLOS[st.ciclo] || P.CICLOS.mensal; }
   /** Centavos que a assinatura cobra por ciclo (sem cupom), com os módulos marcados. */
   function centavosDoPlano() { return conta().total; }
   /** Dias do teste grátis: 7 (todos os planos desde 01/12/2026); 30 só com cupom combinado à parte, no Escritório (dias_de_teste). */
@@ -265,15 +267,15 @@
       if (!f || !span) continue;
       var so = P.calcular(radios[i].value, { ciclo: st.ciclo });
       span.innerHTML = '<b>' + P.milhar(f.notas) + ' documentos/mês</b> · ' +
-        (anual() ? nf.reais(so.total) + '/ano (' + f.off + '% OFF)' : nf.reais(f.centavos) + '/mês');
+        (anual() ? nf.reais(so.total) + '/' + cicloInfo().periodo + ' (' + so.off + '% OFF)' : nf.reais(f.centavos) + '/mês');
     }
     var dica = $('fc-faixas-dica');
-    if (dica) dica.textContent = 'Empresas ilimitadas em todas as faixas. ' + (anual() ? 'Cobrança anual, de uma vez.' : 'Cobrança mensal.') + ' Dá para trocar de faixa depois, em Minha conta.';
+    if (dica) dica.textContent = 'Empresas ilimitadas em todas as faixas. ' + (anual() ? 'Cobrança ' + cicloInfo().nome + ', de uma vez.' : 'Cobrança mensal.') + ' Dá para trocar de faixa depois, em Minha conta.';
   }
   function mostrarPlanoEscritorio() {
     var base = 'Plano ' + nomeFaixa(st.plano);
     var rotulo = anual()
-      ? base + ' anual · ' + nf.reais(centavosDoPlano()) + '/ano (' + FAIXAS[st.plano].off + '% OFF) · 7 dias grátis'
+      ? base + ' ' + cicloInfo().nome + ' · ' + nf.reais(centavosDoPlano()) + '/' + cicloInfo().periodo + ' (' + conta().off + '% OFF) · 7 dias grátis'
       : base + ' · ' + nf.reais(centavosDoPlano()) + '/mês · 7 dias grátis';
     rotulosDasFaixas();
     $('fc-plano').textContent = rotulo;
@@ -299,14 +301,14 @@
     var esc = st.escritorio && ehFaixa(st.plano);
     linha('Plano ' + (esc ? nomeFaixa(st.plano) : nf.nomePlano(st.plano)) + ' · ' + P.milhar(c.notasMes) + (esc ? ' documentos/mês' : ' notas/mês'), nf.reais(c.base));
     linha(P.NOMES[c.incluida], 'incluída');
-    // No anual o Guias é outra assinatura, mensal: fica fora do total do ano e entra à parte, depois do total.
+    // No semestral e no anual o Guias é outra assinatura, mensal: fica fora do total do período e entra à parte.
     c.modulos.forEach(function (m) { if (!(anual() && m.tipo === 'guias')) linha(m.nome, '+ ' + nf.reais(m.centavos)); });
     if (c.economia && !anual()) linha('NF-e e Guias juntos', '− ' + nf.reais(c.economia), 'is-desconto');
     var cup = st.cupom, total;
     if (anual()) {
-      linha('12 meses', nf.reais(c.planoComNota * 12));
-      linha('Desconto do anual (' + c.off + '%)', '− ' + nf.reais(c.planoComNota * 12 - c.total), 'is-desconto');
-      total = nf.reais(c.total) + '/ano';
+      linha(c.meses + ' meses', nf.reais(c.planoComNota * c.meses));
+      linha('Desconto do ' + cicloInfo().nome + ' (' + c.off + '%)', '− ' + nf.reais(c.planoComNota * c.meses - c.total), 'is-desconto');
+      total = nf.reais(c.total) + '/' + cicloInfo().periodo;
     } else if (cup && cup.cortesia) {
       linha('Cupom ' + cup.codigo, 'cortesia', 'is-desconto');
       total = 'R$ 0';
@@ -610,15 +612,17 @@
     nf.funcao('assinatura-fiscal', undefined, { metodo: 'GET', auth: false }).then(function (r) {
       if (!r.ok) { nf.aviso($('fc-aviso-3'), 'Não deu para abrir o pagamento agora. Recarregue a página em alguns minutos.', 'erro'); return; }
       st.checkout = r.dados;
-      // Anual sem os planos anuais no Pagar.me: segue no mensal e avisa.
-      var anualOk = st.escritorio ? r.dados.escritorio_anual_disponivel === true : r.dados.anual_disponivel === true;
+      // Semestral ou anual sem os planos no Pagar.me: segue no mensal e avisa.
+      var anualOk = st.ciclo === 'semestral' ? r.dados.semestral_disponivel === true
+        : st.escritorio ? r.dados.escritorio_anual_disponivel === true : r.dados.anual_disponivel === true;
       if (anual() && !anualOk) {
+        nf.aviso($('fc-aviso-3'), 'O plano ' + cicloInfo().nome + ' ainda não está disponível. Seguimos com o mensal.', 'info');
         st.ciclo = 'mensal';
         cicloGuardado.apagar();
-        nf.aviso($('fc-aviso-3'), 'O plano anual ainda não está disponível. Seguimos com o mensal.', 'info');
       }
       $('fc-cupom').hidden = anual();
       $('fc-texto-anual').hidden = !anual();
+      $('fc-texto-anual').textContent = ' No ' + cicloInfo().nome + ', essa cobrança é o ' + (st.ciclo === 'anual' ? 'ano inteiro' : 'semestre inteiro (6 meses)') + ', de uma vez, com desconto; a franquia de notas continua mensal.';
       // Escritório sem os planos no Pagar.me (GET sem escritorio_disponivel): só a cortesia passa; o resto fala com a Nó.
       if (escritorioIndisponivel()) nf.aviso($('fc-aviso-3'), 'O plano Escritório ainda não está disponível para assinatura. Fale com a Nó pelo WhatsApp.', 'info');
       mostrarPlano();
@@ -798,7 +802,7 @@
         if (r.codigo === 'CONFIRMAR_SEM_TESTE') {
           // Nada foi cobrado; o cartão já foi limpo, então a pessoa digita de novo para confirmar.
           st.confirmarSemTeste = true;
-          var valor = r.dados && r.dados.valor_centavos ? nf.reais(r.dados.valor_centavos) : 'o valor do ano';
+          var valor = r.dados && r.dados.valor_centavos ? nf.reais(r.dados.valor_centavos) : 'o valor do ' + cicloInfo().periodo;
           nf.aviso($('fc-aviso-3'), nf.esc(r.mensagem || MSG.reteste) + ' Para assinar mesmo assim, informe o cartão de novo e confirme o pagamento de ' + nf.esc(valor) + '.', 'info');
           botao.dataset.rotulo = 'Pagar ' + valor + ' agora'; // nf.ocupado(botao, false) devolve este rótulo
           return;

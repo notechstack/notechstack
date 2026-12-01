@@ -93,14 +93,14 @@ test("configuração pública: anual_disponivel só com os quatro planos anuais"
   const c = configuracaoPublica(ENV);
   assert.equal(c.anual_disponivel, true);
   assert.deepEqual(c.planos, {
-    inicial: { valor_centavos: 4900, anual_centavos: 47040 },
-    pro: { valor_centavos: 12900, anual_centavos: 123840 },
+    inicial: { valor_centavos: 4900, anual_centavos: 47040, semestral_centavos: 26460 },
+    pro: { valor_centavos: 12900, anual_centavos: 123840, semestral_centavos: 65790 },
     // Escritório: documentos da faixa, empresas sem limite (23/11/2026); anual desde 13/11/2026 (25%, 30% e 45% OFF).
-    escritorio_5: { valor_centavos: 29700, anual_centavos: 267300, empresas: 100000, notas: 500 },
-    escritorio_1000: { valor_centavos: 49700, anual_centavos: 447300, empresas: 100000, notas: 1000 },
-    escritorio_20: { valor_centavos: 79700, anual_centavos: 669480, empresas: 100000, notas: 2000 },
-    escritorio_50: { valor_centavos: 149700, anual_centavos: 988020, empresas: 100000, notas: 5000 },
-    escritorio_10000: { valor_centavos: 249700, anual_centavos: 1648020, empresas: 100000, notas: 10000 },
+    escritorio_5: { valor_centavos: 29700, anual_centavos: 267300, semestral_centavos: 142560, empresas: 100000, notas: 500 },
+    escritorio_1000: { valor_centavos: 49700, anual_centavos: 447300, semestral_centavos: 238560, empresas: 100000, notas: 1000 },
+    escritorio_20: { valor_centavos: 79700, anual_centavos: 669480, semestral_centavos: 382560, empresas: 100000, notas: 2000 },
+    escritorio_50: { valor_centavos: 149700, anual_centavos: 988020, semestral_centavos: 718560, empresas: 100000, notas: 5000 },
+    escritorio_10000: { valor_centavos: 249700, anual_centavos: 1648020, semestral_centavos: 1198560, empresas: 100000, notas: 10000 },
   });
   assert.equal(configuracaoPublica({ ...ENV, PAGARME_PLANO_FISCAL_PRO_ANUAL_SEM_TESTE_ID: "" }).anual_disponivel, false);
 });
@@ -155,7 +155,7 @@ test("sem ciclo ou com mensal, o checkout segue o mensal de antes", async () => 
 test("ciclo inválido → 400; anual sem os planos anuais → PLANO_INDISPONIVEL; nada chega ao Pagar.me", async () => {
   {
     const { deps, c } = dubles();
-    const r = await processarCheckout({ ...PEDIDO, ciclo: "semestral" }, deps);
+    const r = await processarCheckout({ ...PEDIDO, ciclo: "trimestral" }, deps);
     assert.equal(r.http, 400);
     assert.equal(c.fetch.length, 0);
   }

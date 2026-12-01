@@ -32,7 +32,7 @@
 <link rel="stylesheet" href="/shared/site.css?v=1">
 <link rel="stylesheet" href="/shared/card-nav.css">
 <link rel="stylesheet" href="/shared/site-layout.css">
-<link rel="stylesheet" href="/agentes/fiscal/fiscal.css?v=29">
+<link rel="stylesheet" href="/agentes/fiscal/fiscal.css?v=30">
 <script src="/shared/card-nav.js" defer></script>
 <!-- Nesta página a telemetria só sai do navegador com a medição permitida (mesma chave do aviso de cookies) -->
 <script>window.noTelemetriaConsentKey='no_fiscal_consent';</script>
@@ -52,9 +52,9 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 })(window,document,'script','dataLayer','GTM-NK87FH8W');</script>
 <!-- End Google Tag Manager -->
 <script src="/agentes/fiscal/fiscal-fluido.js?v=1" defer></script>
-<script src="/agentes/fiscal/medicao.js?v=8" defer></script>
-<script src="/agentes/fiscal/precos.js?v=3" defer></script>
-<script src="/agentes/fiscal/fiscal.js?v=22" defer></script>
+<script src="/agentes/fiscal/medicao.js?v=9" defer></script>
+<script src="/agentes/fiscal/precos.js?v=4" defer></script>
+<script src="/agentes/fiscal/fiscal.js?v=23" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -74,7 +74,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     {"@type": "Question", "name": "Como funciona a procuração eletrônica?", "acceptedAnswer": {"@type": "Answer", "text": "É a autorização oficial que uma empresa dá a outra para agir por ela nos serviços do governo. No plano Escritório, a empresa cliente autoriza o escritório no Portal de Serviços da Receita Federal (servicos.receitafederal.gov.br), com a conta gov.br, marcando o serviço NFS-e. A partir daí, as notas de serviço dela saem assinadas com o certificado A1 do escritório, sem que ela precise ter um A1 próprio. O agente confere a procuração direto no sistema nacional antes de emitir. A procuração vale só para a NFS-e e só da empresa cliente para o escritório: a NF-e é sempre assinada com o A1 da própria empresa, e a Nó nunca assina nota de cliente."}},
     {"@type": "Question", "name": "Como fica o meu certificado digital A1?", "acceptedAnswer": {"@type": "Answer", "text": "Você envia o arquivo A1 e a senha uma única vez, na própria página de cadastro do site da Nó, logo depois do pagamento, nunca pelo WhatsApp. Os dois ficam cifrados no cofre do banco (Supabase Vault), com a chave de cifragem guardada fora dele, e só o motor de emissão os lê, um CNPJ por vez, na hora de assinar. Você pode apagar o certificado quando quiser. Quando o A1 estiver perto de vencer, o agente avisa no WhatsApp, e você envia o arquivo novo em Minha conta, no site da Nó."}},
     {"@type": "Question", "name": "Quem recebe a cópia da nota?", "acceptedAnswer": {"@type": "Answer", "text": "Você recebe PDF e XML no WhatsApp e no e-mail. No plano Pro, o cliente e o contador também recebem a cópia de cada nota por e-mail, sem você precisar lembrar."}},
-    {"@type": "Question", "name": "Quanto custa?", "acceptedAnswer": {"@type": "Answer", "text": "A assinatura começa com 7 dias grátis: a primeira cobrança só acontece depois deles. Para uma empresa: Inicial, R$ 49/mês, até 20 notas por mês; Pro, R$ 129/mês, até 100. Para escritórios, com empresas ilimitadas: R$ 297/mês (500 documentos por mês), R$ 497/mês (1.000), R$ 797/mês (2.000), R$ 1.497/mês (5.000) ou R$ 2.497/mês (10.000); acima disso, sob medida. No Escritório, o segundo tipo de nota e o módulo Guias custam R$ 197/mês cada, ou R$ 297/mês os dois juntos. No anual, o desconto é de 20% no Inicial e no Pro e de 25% a 45% no Escritório. A assinatura é pelo Pagar.me, com aceite dos Termos de uso."}},
+    {"@type": "Question", "name": "Quanto custa?", "acceptedAnswer": {"@type": "Answer", "text": "A assinatura começa com 7 dias grátis: a primeira cobrança só acontece depois deles. Para uma empresa: Inicial, R$ 49/mês, até 20 notas por mês; Pro, R$ 129/mês, até 100. Para escritórios, com empresas ilimitadas: R$ 297/mês (500 documentos por mês), R$ 497/mês (1.000), R$ 797/mês (2.000), R$ 1.497/mês (5.000) ou R$ 2.497/mês (10.000); acima disso, sob medida. No Escritório, o segundo tipo de nota e o módulo Guias custam R$ 197/mês cada, ou R$ 297/mês os dois juntos. No semestral (6 meses de uma vez), o desconto é de 10% no Inicial, 15% no Pro e 20% no Escritório; no anual, de 20% no Inicial e no Pro e de 25% a 45% no Escritório. A assinatura é pelo Pagar.me, com aceite dos Termos de uso."}},
     {"@type": "Question", "name": "Como funcionam os planos?", "acceptedAnswer": {"@type": "Answer", "text": "O plano é a franquia de documentos por mês. Inicial e Pro são para uma empresa que emite NFS-e. O Escritório atende quantas empresas você quiser e tem cinco faixas, de 500 a 10.000 documentos por mês. No Escritório, você marca o que vai emitir: NFS-e, NF-e e Guias. O primeiro tipo de nota já vem no preço do plano; o outro tipo de nota e o Guias são módulos, somados à mensalidade. Notas e guias usam a mesma franquia, e o preço muda na hora, no card do plano e no cadastro, conforme você marca."}},
     {"@type": "Question", "name": "Quero emitir só NF-e. Preciso pagar pela NFS-e?", "acceptedAnswer": {"@type": "Answer", "text": "Não. No plano Escritório, marque só NF-e: ela passa a ser o tipo de nota incluído no preço do plano. Se depois você precisar de NFS-e, ela entra como módulo."}},
     {"@type": "Question", "name": "O que conta como documento?", "acceptedAnswer": {"@type": "Answer", "text": "Cada nota emitida, de serviço ou de produto, e cada guia enviada no mês. A franquia é do escritório inteiro, somando todas as empresas, e renova todo mês."}},
@@ -223,7 +223,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 
   <!-- ── Planos (Lucca, 23/11/2026, v4): três cards. O plano vende documentos por mês e, no Escritório, o cliente marca o que emite
        (NFS-e, NF-e e Guias): o primeiro tipo de nota vem no preço, o resto soma. Escritório: empresas
-       ilimitadas, faixas de 500 a 10 mil documentos e "+10 mil" (sob medida, pelo WhatsApp). Mensal ou anual nos três.
+       ilimitadas, faixas de 500 a 10 mil documentos e "+10 mil" (sob medida, pelo WhatsApp). Mensal, semestral ou anual nos três.
        Desde 01/12/2026: preço cheio da tabela e 7 dias grátis em todos os planos.
        Tabela e conta: precos.js. ── -->
   <section class="fi-secao fi-planos-sec" id="planos" aria-labelledby="fi-planos-titulo">
@@ -231,6 +231,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
     <p class="fi-sub fi-sub--centro">Todo plano começa com 7 dias grátis. No Escritório, você escolhe o volume e marca o que emite.</p>
     <div class="fi-ciclo-toggle" role="group" aria-label="Ciclo de cobrança">
       <button type="button" aria-pressed="true" data-ciclo="mensal">Mensal</button>
+      <button type="button" aria-pressed="false" data-ciclo="semestral">Semestral <span>até 20% OFF</span></button>
       <button type="button" aria-pressed="false" data-ciclo="anual">Anual <span>até 45% OFF</span></button>
     </div>
     <ul class="fi-planos fi-planos--teste fi-planos--tres fi-reveal" id="fi-planos" data-ciclo="mensal">
@@ -396,7 +397,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
         </details>
         <details>
           <summary>Quanto custa?</summary>
-          <p>A assinatura começa com 7 dias grátis: a primeira cobrança só acontece depois deles. Para uma empresa: Inicial, R$ 49/mês, até 20 notas por mês; Pro, R$ 129/mês, até 100. Para escritórios, com empresas ilimitadas: R$ 297/mês (500 documentos por mês), R$ 497/mês (1.000), R$ 797/mês (2.000), R$ 1.497/mês (5.000) ou R$ 2.497/mês (10.000); acima disso, sob medida. No Escritório, o segundo tipo de nota e o módulo Guias custam R$ 197/mês cada, ou R$ 297/mês os dois juntos. No anual, o desconto é de 20% no Inicial e no Pro e de 25% a 45% no Escritório. A assinatura é pelo Pagar.me, com aceite dos Termos de uso.</p>
+          <p>A assinatura começa com 7 dias grátis: a primeira cobrança só acontece depois deles. Para uma empresa: Inicial, R$ 49/mês, até 20 notas por mês; Pro, R$ 129/mês, até 100. Para escritórios, com empresas ilimitadas: R$ 297/mês (500 documentos por mês), R$ 497/mês (1.000), R$ 797/mês (2.000), R$ 1.497/mês (5.000) ou R$ 2.497/mês (10.000); acima disso, sob medida. No Escritório, o segundo tipo de nota e o módulo Guias custam R$ 197/mês cada, ou R$ 297/mês os dois juntos. No semestral (6 meses de uma vez), o desconto é de 10% no Inicial, 15% no Pro e 20% no Escritório; no anual, de 20% no Inicial e no Pro e de 25% a 45% no Escritório. A assinatura é pelo Pagar.me, com aceite dos Termos de uso.</p>
         </details>
         <details id="como-funcionam-os-planos">
           <summary>Como funcionam os planos?</summary>

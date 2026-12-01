@@ -18,6 +18,8 @@
      Guias). O primeiro tipo de nota vem no preço; o resto soma (tabela e conta em precos.js). O Escritório escolhe os
      documentos por mês (500 a 10 mil; "+10 mil" é sob medida, pelo WhatsApp) e não tem mais limite de empresas.
      - Anual: desconto da faixa sobre o total, módulos incluídos; mostra o preço do mês no anual e o total do ano.
+     - Semestral (01/12/2026): 6 meses de uma vez, com 10% OFF no Inicial, 15% no Pro e 20% no Escritório; mostra o
+       preço do mês no semestral e o total do semestre. O selo de OFF de cada card segue o ciclo.
      - Mensal: preço cheio da tabela (desde 01/12/2026, Lucca) e 7 dias grátis em todos os planos.
      A escolha vai no link do cadastro (?notas=nfse,nfe&guias=1). */
   var P = window.noFiscalPrecos;
@@ -25,7 +27,7 @@
   var cicloBtns = document.querySelectorAll('.fi-ciclo-toggle [data-ciclo]');
   var SOB_MEDIDA = 'sob_medida';
   var faixaAtual = 'escritorio_5';
-  function cicloAtual() { return planos.getAttribute('data-ciclo') === 'anual' ? 'anual' : 'mensal'; }
+  function cicloAtual() { return P.ciclo(planos.getAttribute('data-ciclo')); }
   function lerEscolha(card) {
     var notas = [], guias = false;
     Array.prototype.forEach.call(card.querySelectorAll('.fi-modulos input'), function (i) {
@@ -57,7 +59,9 @@
     }
     var codigo = esc ? faixaAtual : tipo;
     var e = lerEscolha(card);
-    var anual = cicloAtual() === 'anual';
+    var ciclo = cicloAtual();
+    var anual = ciclo !== 'mensal'; // semestral ou anual: o período de uma vez, com desconto
+    var nomeCiclo = P.CICLOS[ciclo];
     var c = P.calcular(codigo, { notas: e.notas, guias: e.guias, ciclo: cicloAtual() });
     var precoModulo = '+' + P.reais(P.MODULO);
     Array.prototype.forEach.call(card.querySelectorAll('[data-tag]'), function (t) {
@@ -65,7 +69,7 @@
     });
     por('[data-valor]', P.reais(anual ? c.porMesNoAnual : c.mensal));
     por('[data-de]', P.reais(c.planoComNota));
-    mostrar('[data-de]', anual); // preço riscado só no anual (o desconto da faixa)
+    mostrar('[data-de]', anual); // preço riscado só no semestral e no anual (o desconto do ciclo)
     // A conta: só aparece com módulo marcado, para o preço não mudar sem explicação.
     // No anual o Guias fica fora do ano: é outra assinatura, mensal, e aparece à parte.
     var conta = '';
@@ -73,18 +77,16 @@
       conta = 'Plano ' + P.reais(c.base) + c.modulos.map(function (m) { return ' + ' + m.nome + ' ' + P.reais(m.centavos); }).join('') +
         (c.economia ? ' − ' + P.reais(c.economia) + ' por levar os dois' : '');
     } else if (c.modulos.length) {
-      conta = (c.escolha.notas.length === 2 ? 'Plano ' + P.reais(c.base) + ' + NF-e ' + P.reais(P.MODULO) + ', com ' + c.off + '% OFF no anual. ' : '') +
+      conta = (c.escolha.notas.length === 2 ? 'Plano ' + P.reais(c.base) + ' + NF-e ' + P.reais(P.MODULO) + ', com ' + c.off + '% OFF no ' + nomeCiclo.nome + '. ' : '') +
         (c.guiasAParte ? 'Guias: + ' + P.reais(c.guiasAParte) + '/mês, cobrado à parte.' : '');
     }
     por('[data-conta]', conta);
     mostrar('[data-conta]', !!conta);
     por('[data-cabe]', P.milhar(c.notasMes) + (esc ? ' documentos por mês' : ' notas por mês'));
     var depois = q('[data-depois]');
-    if (depois) depois.innerHTML = anual ? '<b>7 dias grátis</b> · ' + P.reais(c.total) + '/ano' : '<b>7 dias grátis</b>';
-    if (esc) {
-      mostrar('#fi-esc-off', true); // no mensal o CSS o esconde ([data-so-anual])
-      por('#fi-esc-off', c.off + '% OFF');
-    }
+    if (depois) depois.innerHTML = anual ? '<b>7 dias grátis</b> · ' + P.reais(c.total) + '/' + nomeCiclo.periodo : '<b>7 dias grátis</b>';
+    if (esc) mostrar('#fi-esc-off', true); // no mensal o CSS o esconde ([data-so-anual])
+    por('.fi-off', c.off + '% OFF'); // o desconto do ciclo: no semestral, 10%, 15% ou 20%
     var cta = q('a[data-plano]');
     if (cta) {
       cta.textContent = 'Testar 7 dias grátis';
@@ -92,7 +94,7 @@
       var notas = c.escolha.notas.join(',');
       cta.setAttribute('href', CADASTRO_URL + '?' + (esc ? 'tipo=escritorio&' : '') + 'plano=' + codigo +
         (notas !== 'nfse' ? '&notas=' + notas : '') + (c.escolha.guias ? '&guias=1' : '') +
-        (anual ? '&ciclo=anual' : ''));
+        (anual ? '&ciclo=' + ciclo : ''));
     }
   }
   function desenharPlanos() { Array.prototype.forEach.call(planos.querySelectorAll('.fi-plano'), desenharCard); }

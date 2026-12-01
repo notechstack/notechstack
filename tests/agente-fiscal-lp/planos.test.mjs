@@ -160,6 +160,9 @@ test('preços da página batem com o checkout: faixas, anual, segundo tipo de no
       // O que a assinatura principal cobra: o mesmo número do servidor, no mês e no ano.
       assert.equal(P.calcular(faixa, { notas }).total, core.centavosDoCiclo(faixa, 'mensal', duas), `${faixa} mensal ${notas}`);
       assert.equal(P.calcular(faixa, { notas, ciclo: 'anual' }).total, core.centavosDoCiclo(faixa, 'anual', duas), `${faixa} anual ${notas}`);
+      // Semestral (01/12/2026): 6 meses com 20% OFF em todas as faixas, o mesmo número do servidor.
+      assert.equal(P.calcular(faixa, { notas, ciclo: 'semestral' }).total, core.centavosDoCiclo(faixa, 'semestral', duas), `${faixa} semestral ${notas}`);
+      assert.equal(P.calcular(faixa, { notas, ciclo: 'semestral' }).off, 20);
       // Guias: outra assinatura, R$ 197 por mês, ou R$ 100 com a NF-e (R$ 297 pelos dois).
       const comGuias = P.calcular(faixa, { notas, guias: true });
       assert.equal(comGuias.mensal, core.centavosDoCiclo(faixa, 'mensal', duas) + (duas ? core.MODULOS_JUNTOS - core.MODULO_SEGUNDA_NOTA : core.MODULO_GUIAS));
@@ -177,6 +180,8 @@ test('preços da página batem com o checkout: faixas, anual, segundo tipo de no
     assert.equal(c.mensal, centavos);
     assert.deepEqual(JSON.parse(JSON.stringify(c.escolha)), { notas: ['nfse'], guias: false });
     assert.equal(P.calcular(plano, { ciclo: 'anual' }).total, core.centavosDoCiclo(plano, 'anual'));
+    assert.equal(P.calcular(plano, { ciclo: 'semestral' }).total, core.centavosDoCiclo(plano, 'semestral'));
+    assert.equal(P.calcular(plano, { ciclo: 'semestral' }).off, core.DESCONTO_SEMESTRAL[plano]);
   }
   // Desde 01/12/2026: preço cheio da tabela (Lucca). Nenhuma faixa guarda preço ou cupom de fundador, e pedir o
   // fundador não muda nada.

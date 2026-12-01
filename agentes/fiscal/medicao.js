@@ -29,6 +29,8 @@
   // reais por ano no anual: Inicial e Pro com 20% off (core.ts centavosAnuais); Escritório com 25%, 30% e 45% off
   // (centavosAnuaisDoEscritorio, 13/11/2026)
   var PRECOS_ANUAIS = { inicial: 470.4, pro: 1238.4, escritorio_5: 2673, escritorio_1000: 4473, escritorio_20: 6694.8, escritorio_50: 9880.2, escritorio_10000: 16480.2 };
+  // reais por semestre no semestral (01/12/2026): Inicial 10% off, Pro 15%, Escritório 20% (core.ts centavosSemestrais)
+  var PRECOS_SEMESTRAIS = { inicial: 264.6, pro: 657.9, escritorio_5: 1425.6, escritorio_1000: 2385.6, escritorio_20: 3825.6, escritorio_50: 7185.6, escritorio_10000: 11985.6 };
   var NOMES = { inicial: 'Inicial', pro: 'Pro', escritorio: 'Escritório', escritorio_5: 'Escritório 5', escritorio_20: 'Escritório 20', escritorio_50: 'Escritório 50', escritorio_1000: 'Escritório 1.000', escritorio_10000: 'Escritório 10.000', agencia: 'Agência', presumido: 'Lucro Presumido (lista de espera)' };
   var FN_CAPI = 'https://sdeowbqmwkwseyktyemn.supabase.co/functions/v1/meta-capi'; // a mesma da /agentes/
   var ESPERA_MAX_MS = 300; // quanto um clique que sai da página espera os envios confirmarem
@@ -101,7 +103,7 @@
     } catch (e) { return null; }
   }
   function precoDe(plano, ciclo) {
-    var tabela = ciclo === 'anual' ? PRECOS_ANUAIS : PRECOS;
+    var tabela = ciclo === 'anual' ? PRECOS_ANUAIS : ciclo === 'semestral' ? PRECOS_SEMESTRAIS : PRECOS;
     return Object.prototype.hasOwnProperty.call(tabela, plano) ? tabela[plano] : null;
   }
 
@@ -158,14 +160,14 @@
         { evento: 'SimulacaoNota', custom: true, dados: { simulacoes: simulacoes } });
     },
     planoEscolhido: function (plano, origem, ciclo) {
-      var anual = ciclo === 'anual';
+      var anual = ciclo === 'anual' || ciclo === 'semestral' ? ciclo : '';
       var valor = precoDe(plano, ciclo);
       var dados = valorMeta(valor);
       dados.content_name = 'nó.fiscal ' + (NOMES[plano] || plano);
-      dados.content_ids = ['nofiscal-' + plano + '-' + (anual ? 'anual' : 'mensal')];
+      dados.content_ids = ['nofiscal-' + plano + '-' + (anual || 'mensal')];
       dados.content_type = 'product';
       return disparar('nofiscal_plano_escolhido',
-        { plano: plano, valor: valor, moeda: 'BRL', origem: origem, ciclo: anual ? 'anual' : undefined },
+        { plano: plano, valor: valor, moeda: 'BRL', origem: origem, ciclo: anual || undefined },
         { evento: 'AddToCart', dados: dados, capi: true, esperar: true });
     },
     /** Escritório e Agência (sob medida) não têm cadastro: o clique no WhatsApp comercial é o Lead. */
@@ -192,9 +194,9 @@
       return disparar('nofiscal_cadastro', { plano: plano, metodo: 'email' }, { evento: 'CompleteRegistration', dados: {} });
     },
     checkoutIniciado: function (plano, valor, cupom, ciclo) {
-      var anual = ciclo === 'anual';
-      if (!primeiraVez('checkout.' + plano + (anual ? '.anual' : '') + '.' + (cupom || ''))) return null;
-      return disparar('nofiscal_checkout', { plano: plano, valor: valor, moeda: 'BRL', cupom: cupom || undefined, ciclo: anual ? 'anual' : undefined },
+      var anual = ciclo === 'anual' || ciclo === 'semestral' ? ciclo : '';
+      if (!primeiraVez('checkout.' + plano + (anual ? '.' + anual : '') + '.' + (cupom || ''))) return null;
+      return disparar('nofiscal_checkout', { plano: plano, valor: valor, moeda: 'BRL', cupom: cupom || undefined, ciclo: anual || undefined },
         { evento: 'InitiateCheckout', dados: valorMeta(valor) });
     },
     pagamentoInfo: function (plano, valor) {
