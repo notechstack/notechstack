@@ -155,6 +155,8 @@ function rota(url, metodo, corpo) {
     if (caminho === '/agentes/fiscal/api/v1/fiscal/emissao/') return 'app:emissao:' + ((corpo && corpo.acao) || 'lote_ler');
     // Módulo Guias (19/11/2026): JSON com `acao`; o GET do CSV vem com ?exportar=csv.
     if (caminho === '/agentes/fiscal/api/v1/fiscal/guias/') return 'app:guias:' + ((corpo && corpo.acao) || u.searchParams.get('exportar') || '');
+    // Tabelas de notas do painel (01/12/2026): JSON com `acao` (listar, ids); XML e .zip são binários, no dublê do teste.
+    if (caminho === '/agentes/fiscal/api/v1/fiscal/relatorio/') return 'app:relatorio:' + (corpo && corpo.acao);
     const d = /^\/agentes\/fiscal\/dados\/([\w-]+\.json)$/.exec(caminho);
     if (d) return 'dados:' + d[1];
   }

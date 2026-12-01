@@ -194,28 +194,32 @@
       if (!r.ok) { if (r.status !== 401) nf.aviso($('fa-aviso-nfe'), nf.esc(r.mensagem || GENERICO), 'erro'); return; }
       desenharResumo(r.dados, true);
       // A franquia e a lista mudaram (sem refazer o formulário dos dados, que pode ter edição não salva).
-      carregar({ manterFormulario: true }).then(listar);
+      carregar({ manterFormulario: true }).then(function () { return listar(true); });
     });
   }
 
   /* ---------- lista ---------- */
-  function listar() {
-    return nf.app(ROTA, { acao: 'listar' }).then(function (r) {
-      if (!r.ok) { if (r.status !== 401) nf.aviso($('fa-aviso-nfe'), nf.esc(r.mensagem || GENERICO), 'erro'); return; }
-      var notas = r.dados.notas || [];
-      $('fa-nfe-vazio').hidden = notas.length > 0;
-      $('fa-nfe-rolagem').hidden = notas.length === 0;
-      $('fa-nfe-linhas').innerHTML = notas.map(linha).join('');
-    });
+  /* Busca, período, paginação, seleção e .zip em lote: notas-lista.js (/v1/fiscal/relatorio, tipo nfe). */
+  var lista = window.contaNotas.criar({
+    tipo: 'nfe', prefixo: 'fa-nfel', aviso: 'fa-aviso-nfel', vazio: 'fa-nfe-vazio', rolagem: 'fa-nfe-rolagem', corpo: 'fa-nfe-linhas',
+    placeholder: 'Destinatário, produto, CNPJ/CPF ou número da nota',
+    situacoes: [['autorizada', 'Autorizadas'], ['cancelada', 'Canceladas'], ['rejeitada', 'Rejeitadas'], ['na_fila', 'Na fila'], ['inutilizada', 'Inutilizadas']],
+    linha: linha
+  });
+  /* `manter`: a mesma página e a mesma seleção (Atualizar, nota nova na fila, evento pedido). */
+  function listar(manter) {
+    lista.empresas(st.empresas.map(function (e) { return { tenant_id: e.tenant_id, nome: e.razao_social || nf.formatarCnpj(e.cnpj) }; }));
+    return manter === true && lista.carregado() ? lista.atualizar() : lista.carregar();
   }
-  function linha(n) {
-    var e = empresa(n.tenant_id) || {};
+  function linha(n, celulaAcoes) {
+    var e = n.empresa || empresa(n.tenant_id) || {};
     var s = SITUACAO[n.status] || [n.status, ''];
-    var temArquivo = ['authorized', 'cancel_requested', 'cancelled', 'denied'].indexOf(n.status) >= 0;
+    var temArquivo = n.tem_arquivo === true;
+    var qual = 'a NF-e ' + n.serie + '-' + n.numero + (n.destinatario ? ' de ' + n.destinatario : '');
     var arquivos = temArquivo
-      ? '<button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-nfe-baixar="danfe" data-nfe="' + nf.esc(n.nfe_id) + '">DANFE</button> ' +
-        '<button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-nfe-baixar="xml" data-nfe="' + nf.esc(n.nfe_id) + '">XML</button>'
-      : '—';
+      ? '<button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-nfe-baixar="danfe" data-nfe="' + nf.esc(n.nfe_id) + '" aria-label="' + nf.esc('Baixar o DANFE d' + qual) + '">DANFE</button>' +
+        '<button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-nfe-baixar="xml" data-nfe="' + nf.esc(n.nfe_id) + '" aria-label="' + nf.esc('Baixar o XML d' + qual) + '">XML</button>'
+      : '';
     var acoes = n.status === 'authorized'
       ? '<button type="button" class="fi-link-btn" data-nfe-acao="corrigir" data-nfe="' + nf.esc(n.nfe_id) + '">Carta de correção</button> ' +
         '<button type="button" class="fi-link-btn" data-nfe-acao="cancelar" data-nfe="' + nf.esc(n.nfe_id) + '">Cancelar</button>'
@@ -224,10 +228,13 @@
         : '';
     var erro = n.erro && ['rejected', 'denied', 'queued', 'sending'].indexOf(n.status) >= 0
       ? '<br><small>' + nf.esc(n.erro.codigo + (n.erro.motivo ? ': ' + n.erro.motivo : '')) + '</small>' : '';
-    return '<tr><td>' + nf.esc(n.serie + '-' + n.numero) + (n.homologacao ? ' <small>(homologação)</small>' : '') + '</td>' +
-      '<td>' + nf.esc(e.razao_social || '') + '</td><td>' + nf.esc(n.destinatario) + '</td>' +
-      '<td class="nf-num">' + reais(n.valor) + '</td><td>' + pill(s) + erro + (n.cartas_de_correcao ? '<br><small>' + n.cartas_de_correcao + ' carta(s) de correção</small>' : '') + '</td>' +
-      '<td>' + arquivos + '</td><td>' + acoes + '</td></tr>';
+    return '<tr>' + celulaAcoes(n.nfe_id, temArquivo, qual, arquivos) +
+      '<td class="nf-nowrap">' + nf.esc(n.serie + '-' + n.numero) + (n.homologacao ? ' <small>(homologação)</small>' : '') + '</td>' +
+      '<td class="nf-nowrap">' + nf.esc(nf.dataBR(n.autorizada_em || n.criada_em)) + '</td>' +
+      '<td>' + nf.esc(e.razao_social || '') + (e.cnpj ? '<small class="nf-sub">' + nf.esc(nf.formatarCnpj(e.cnpj)) + '</small>' : '') + '</td>' +
+      '<td>' + nf.esc(n.destinatario) + (n.documento ? '<small class="nf-sub">' + nf.esc(nf.formatarDocumento(n.documento)) + '</small>' : '') + '</td>' +
+      '<td class="nf-num nf-nowrap">' + reais(n.valor) + '</td><td>' + pill(s) + erro + (n.cartas_de_correcao ? '<br><small>' + n.cartas_de_correcao + ' carta(s) de correção</small>' : '') + '</td>' +
+      '<td>' + (acoes || '—') + '</td></tr>';
   }
   var PERGUNTA = {
     cancelar: 'Por que cancelar esta NF-e? (de 15 a 255 caracteres; o prazo para cancelar é definido pela Sefaz do estado)',
@@ -244,17 +251,17 @@
       nf.appArquivo(ROTA, { baixar: tipo, nfe_id: id }).then(function (r) {
         nf.ocupado(b, false);
         if (r.ok && r.blob) { nf.baixarArquivo(r.blob, r.nome || (tipo === 'xml' ? 'nfe.xml' : 'danfe.pdf')); return; }
-        if (r.status !== 401) nf.aviso($('fa-aviso-nfe'), nf.esc(r.mensagem || GENERICO), 'erro');
+        if (r.status !== 401) nf.aviso($('fa-aviso-nfel'), nf.esc(r.mensagem || GENERICO), 'erro');
       });
       return;
     }
     var acao = b.getAttribute('data-nfe-acao');
+    if (!acao) return;
     var texto = window.prompt(PERGUNTA[acao] || '');
     if (!texto) return;
     nf.app(ROTA, { acao: acao, nfe_id: id, texto: texto }).then(function (r) {
-      if (!r.ok) { if (r.status !== 401) nf.aviso($('fa-aviso-nfe'), nf.esc(r.mensagem || GENERICO), 'erro'); return; }
-      nf.aviso($('fa-aviso-nfe'), 'Pedido enviado à Sefaz. A situação muda na lista em instantes.', 'ok');
-      listar();
+      if (!r.ok) { if (r.status !== 401) nf.aviso($('fa-aviso-nfel'), nf.esc(r.mensagem || GENERICO), 'erro'); return; }
+      listar(true).then(function () { nf.aviso($('fa-aviso-nfel'), 'Pedido enviado à Sefaz. A situação muda na lista em instantes.', 'ok'); });
     });
   }
 
@@ -268,7 +275,7 @@
   $('fa-form-nfe-dados').addEventListener('submit', salvarDados);
   $('fa-form-nfe-planilha').addEventListener('submit', lerPlanilha);
   $('fa-nfe-emitir').addEventListener('click', emitir);
-  $('fa-nfe-atualizar').addEventListener('click', listar);
+  $('fa-nfe-atualizar').addEventListener('click', function () { listar(true); });
   $('fa-form-nfe-a1').addEventListener('submit', enviarA1);
   $('fa-nfe-conferir').addEventListener('click', conferirSefaz);
   // Botão NF-e na linha da empresa (Minhas empresas): abre a aba já nela.
@@ -287,17 +294,17 @@
     st.empresas = [];
     st.arquivo = null;
     $('fa-nfe-empresa').innerHTML = '';
-    $('fa-nfe-linhas').innerHTML = '';
+    lista.invalidar();
     $('fa-nfe-resumo').hidden = true;
     ['fa-nfe-arquivo', 'fa-nfe-pfx', 'fa-nfe-pfx-senha'].forEach(function (id) { $(id).value = ''; });
-    ['fa-aviso-nfe', 'fa-nfe-bloqueio', 'fa-nfe-conferencia'].forEach(function (id) { nf.aviso($(id), ''); });
+    ['fa-aviso-nfe', 'fa-aviso-nfel', 'fa-nfe-bloqueio', 'fa-nfe-conferencia'].forEach(function (id) { nf.aviso($(id), ''); });
   }
   window.addEventListener('nofiscal:sessao-vencida', invalidar);
   if ($('fa-sair')) $('fa-sair').addEventListener('click', invalidar);
   window.contaNfe = {
     abrir: abrir, invalidar: invalidar, desatualizar: function () { st.carregado = false; },
     // Nota avulsa emitida (nfe-avulsa.js): franquia e lista de novo, sem refazer o formulário dos dados da empresa.
-    atualizar: function () { carregar({ manterFormulario: true }).then(listar); }
+    atualizar: function () { carregar({ manterFormulario: true }).then(function () { return listar(true); }); }
   };
   // Entrou direto em #nfe: conta.js já mostrou a aba antes deste arquivo carregar.
   if (!$('fa-painel-nfe').hidden) abrir();

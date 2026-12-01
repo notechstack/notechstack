@@ -514,16 +514,20 @@
     var m = /filename="?([^";]+)"?/i.exec(String(cabecalho || ''));
     return m ? m[1] : null;
   }
-  /* GET de um arquivo numa rota do app com a sessão (o mesmo token de app()); um 401 renova uma vez.
-     Resolve {ok, status, blob, nome, codigo, mensagem}; sem sessão válida avisa a página como chamar(). */
-  function appArquivo(caminho, params) {
+  /* GET de um arquivo numa rota do app com a sessão (o mesmo token de app()); um 401 renova uma vez. Com `corpo`, o
+     pedido é um POST JSON (o .zip em partes de /v1/fiscal/relatorio). Resolve {ok, status, blob, nome, cabecalho(nome),
+     codigo, mensagem}; sem sessão válida avisa a página como chamar(). */
+  function appArquivo(caminho, params, corpo) {
     var qs = params ? new URLSearchParams(params).toString() : '';
     var url = API + caminho + (/\/$/.test(caminho) ? '' : '/') + (qs ? '?' + qs : '');
     function pedir(token) {
-      return fetch(url, { method: 'GET', headers: { Authorization: 'Bearer ' + token } }).then(function (r) {
+      var pedido = corpo
+        ? { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }
+        : { method: 'GET', headers: { Authorization: 'Bearer ' + token } };
+      return fetch(url, pedido).then(function (r) {
         if (r.ok) {
           return r.blob().then(function (b) {
-            return { status: r.status, ok: true, blob: b, nome: nomeDoAnexo(r.headers.get('content-disposition')), codigo: null, mensagem: '' };
+            return { status: r.status, ok: true, blob: b, nome: nomeDoAnexo(r.headers.get('content-disposition')), cabecalho: function (n) { return r.headers.get(n); }, codigo: null, mensagem: '' };
           });
         }
         return r.json().catch(function () { return null; }).then(function (j) { return resposta(r.status, j); });
