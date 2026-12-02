@@ -20,7 +20,9 @@ import {
   type EnviaWhatsApp,
 } from './canais.js'
 import { registrarEvento } from './central.js'
-import { contarMensagens } from './conversa.js'
+import { E0240, RECUSA_DE_CEP } from '../endereco-tomador.js'
+import { contarMensagens, VALIDADE_DO_PEDIDO_MS } from './conversa.js'
+import { JEITO_DE_CORRIGIR_ENDERECO } from './endereco-conversa.js'
 import { formatarDocumento, formatarReais } from './documentos.js'
 import { mensagem } from './formato.js'
 import { linksDoSite, type Links } from './links.js'
@@ -182,13 +184,21 @@ async function lerNota(db: Queryable, invoiceId: string): Promise<NotaDoAgente |
 const daEmpresa = (t: { do_escritorio: boolean; razao_social: string; cnpj: string }) =>
   t.do_escritorio ? ` de ${t.razao_social} (CNPJ ${formatarDocumento(t.cnpj)})` : ''
 
-type PedidoDaNota = { id: string; kind: string; conversa: { modelo_id?: string | null; modelo_nome?: string }; phone: string | null }
+type PedidoDaNota = {
+  id: string
+  kind: string
+  conversa: { modelo_id?: string | null; modelo_nome?: string; reemissao?: number; tomador?: { documento?: string } } & Record<string, unknown>
+  phone: string | null
+  /** É o pedido mais recente deste número (a próxima mensagem cai nele)? */
+  ultimo: boolean
+}
 
 /** Pedido mais recente do tipo que levou a nota a esta transição, e o número que pediu (se ainda emite). */
 async function pedidoDaNota(db: Queryable, invoiceId: string, kind: 'emitir' | 'cancelar'): Promise<PedidoDaNota | null> {
   const { rows } = await db.query<PedidoDaNota>(
     `select r.id, r.kind, r.conversa,
-            case when p.verified_at is not null and p.revoked_at is null then p.phone_e164 end as phone
+            case when p.verified_at is not null and p.revoked_at is null then p.phone_e164 end as phone,
+            not exists (select 1 from nofiscal.fiscal_requests o where o.phone_id = r.phone_id and o.created_at > r.created_at) as ultimo
        from nofiscal.fiscal_requests r
        join nofiscal.fiscal_phones p on p.id = r.phone_id
       where r.invoice_id = $1 and r.kind = $2
@@ -236,7 +246,28 @@ function oQueCorrigir(codigo: string | null): string {
   // E0718: assinatura sem o certificado do emitente. Com procuração, a Sefin não achou a procuração vigente.
   if (codigo === 'E0718')
     return 'O que corrigir: a Receita não reconheceu a assinatura. Se você cadastrou por procuração, confira no Portal de Serviços da Receita se ela está ativa para o serviço NFS-e e me mande o pedido de novo.'
+  // E0240 sem pedido do WhatsApp para reabrir (nota do painel, ou outro pedido já aberto neste número).
+  if (codigo === E0240)
+    return 'O que corrigir: faça o pedido de novo aqui e, no resumo, responda *CEP do tomador 00000-000* com o CEP certo. No painel do escritório, em Relatórios, a nota recusada tem *Corrigir endereço*.'
   return 'O que corrigir: confira o dado indicado (no cadastro da empresa ou no pedido) e me mande o pedido de novo. A nota não é reenviada sozinha.'
+}
+
+/**
+ * Pedido do WhatsApp cuja nota a Sefin recusou por CEP (E0240): volta a esperar confirmação, na etapa do resumo, à
+ * espera do CEP (`aguardando_cep`). Só quando é o pedido mais recente do número (senão a resposta cairia em outro) e
+ * tem tomador. A nota nova sai com outro `external_id` (`reemissao`).
+ */
+async function reabrirParaOCep(db: Queryable, pedido: PedidoDaNota, agora: Date): Promise<boolean> {
+  if (pedido.kind !== 'emitir' || !pedido.ultimo || !pedido.conversa.tomador?.documento) return false
+  const { rowCount } = await db.query(
+    `update nofiscal.fiscal_requests
+        set status = 'awaiting_confirmation', etapa = 'confirmar', expires_at = $2, updated_at = $3,
+            conversa = conversa || jsonb_build_object('aguardando_cep', true, 'corrigindo', false, 'info_aberta', false, 'reemissao', $4::int)
+      where id = $1 and status = 'confirmed'`,
+    [pedido.id, new Date(agora.getTime() + VALIDADE_DO_PEDIDO_MS), agora, (pedido.conversa.reemissao ?? 0) + 1],
+  )
+  if (rowCount === 1) logEvent('agente.pedido_reaberto_cep', { request_id: pedido.id })
+  return rowCount === 1
 }
 
 /**
@@ -295,6 +326,21 @@ export async function entregarTransicao(deps: EntregasDeps, invoiceId: string, s
     // Lote: a recusa entra no retorno do lote, com o motivo; não sai uma mensagem por nota. API: vai pelo webhook.
     if (nota.do_lote || semWhatsAppPorNota(nota)) return
     const pedido = await pedidoDaNota(deps.db, invoiceId, 'emitir')
+    // E0240 (CEP do tomador, 02/12/2026): o pedido do WhatsApp reabre à espera do CEP certo; a resposta monta o resumo
+    // de novo e o *confirmar* reenvia a nota.
+    if (nota.last_error_code === E0240 && pedido && (await reabrirParaOCep(deps.db, pedido, canais.agora))) {
+      const texto = mensagem({
+        titulo: 'Nota recusada: CEP do cliente',
+        blocos: [
+          `A Sefin recusou a nota${daEmpresa(nota)} para ${tomador.nome}${tomador.valor ? ` (${formatarReais(tomador.valor)})` : ''}.`,
+          RECUSA_DE_CEP,
+        ],
+        acao: `Me mande o CEP certo do cliente (por exemplo *CEP do tomador 13244-238*) ou o endereço completo, e eu mostro o resumo de novo para você confirmar e reenviar.\n\n${JEITO_DE_CORRIGIR_ENDERECO}`,
+      })
+      await avisarNoWhatsApp(canais, deps.db, nota, pedido, { texto })
+      await alertarRecusa(deps.db, nota, pedido, `nota para ${tomador.nome}`)
+      return
+    }
     const texto = mensagem({
       titulo: 'Nota recusada',
       blocos: [
@@ -302,6 +348,7 @@ export async function entregarTransicao(deps: EntregasDeps, invoiceId: string, s
           `A Sefin recusou a nota${daEmpresa(nota)} para ${tomador.nome}${tomador.valor ? ` (${formatarReais(tomador.valor)})` : ''}.`,
           `Código ${nota.last_error_code ?? '-'}: ${nota.last_error ?? 'sem motivo informado'}`,
         ],
+        nota.last_error_code === E0240 && RECUSA_DE_CEP,
       ],
       acao: oQueCorrigir(nota.last_error_code),
     })

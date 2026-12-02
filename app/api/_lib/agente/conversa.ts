@@ -8,7 +8,15 @@ import type { Db, Queryable } from '../db.js'
 import { competenciaBr, competenciaPorExtenso, conferirCompetencia, mesDoInstante, normalizarCompetencia } from '../competencia.js'
 import { lerInfoComplementar, MAX_INFO_COMPLEMENTAR, separarInfoComplementar } from '../info-complementar.js'
 import { createOrGetInvoice } from '../invoices.js'
-import { registrarSemEndereco, resolverEnderecoDoTomador, rotuloDoEndereco } from '../endereco-tomador.js'
+import type { ConsultaCep } from '../cep-tomador.js'
+import {
+  enderecoSalvoDoCliente,
+  gravarEnderecoNoCliente,
+  registrarSemEndereco,
+  resolverEnderecoDoTomador,
+  rotuloDoEndereco,
+} from '../endereco-tomador.js'
+import { DICA_DO_ENDERECO_NO_RESUMO, JEITO_DE_CORRIGIR_ENDERECO, lerCorrecaoDeEndereco } from './endereco-conversa.js'
 import {
   issNoLocalDaPrestacao,
   motivoDoLocal,
@@ -114,6 +122,8 @@ export type ConversaDeps = {
   interprete: Interprete
   links?: Links
   consultaCnpj?: ConsultaCnpj
+  /** Conferência do CEP do tomador nos Correios (cep-tomador.ts, E0240). Sem ela, só a faixa da UF. */
+  consultaCep?: ConsultaCep | null
   /** Descrição do código de serviço na conferência das boas-vindas (v2, lote C). */
   catalogo?: CatalogoDeServicos
   /** O agente tem número próprio, só do robô (Lucca, 29/10/2026): quem escreve sem conta é mandado ao número
@@ -415,6 +425,15 @@ type Conversa = {
   locacao_rascunho?: LocacaoEscrita | null
   /** A última pergunta da locação (o que falta), repetida se a pessoa responder *confirmar* antes. */
   locacao_pergunta?: string | null
+  /**
+   * Endereço do tomador corrigido pela pessoa nesta conversa (E0240, 02/12/2026): vale no lugar do salvo e da Receita
+   * e, ao emitir, fica guardado no cliente salvo.
+   */
+  endereco_informado?: EnderecoNacional | null
+  /** Pedido reaberto depois da recusa E0240: a próxima mensagem com CEP ou endereço é a correção. */
+  aguardando_cep?: boolean
+  /** Quantas vezes a nota deste pedido foi reenviada depois de recusa (o `external_id` da nota nova muda). */
+  reemissao?: number
 }
 
 type Pedido = {
@@ -569,6 +588,8 @@ export function textoDoResumo(
   /** Mês de competência `AAAA-MM`, só quando difere do mês da emissão (competencia.ts). */
   competencia: string | null = null,
 ): string {
+  // Endereço do cliente no resumo (E0240, 02/12/2026): sempre com o jeito de corrigir.
+  const dicaDoEndereco = tomador && (enderecoTomador || semEndereco) ? DICA_DO_ENDERECO_NO_RESUMO : null
   return mensagem({
     titulo: 'Resumo da nota',
     blocos: [
@@ -577,6 +598,7 @@ export function textoDoResumo(
         campo('Tomador', tomador ? tomador.nome : ROTULO_TOMADOR_NAO_INFORMADO),
         tomador && campo(tipoDoDocumento(tomador.documento).toUpperCase(), formatarDocumento(tomador.documento)),
         enderecoTomador ? campo('Endereço', rotuloDoEndereco(enderecoTomador)) : semEndereco && campo('Endereço', TEXTO_SEM_ENDERECO_NO_RESUMO),
+        dicaDoEndereco,
       ],
       [
         campo('Serviço', `${formatarCodigoServico(servico.codigo)}${nomeDoServico ? ` ${nomeDoServico}` : ''}`),
@@ -781,15 +803,23 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
     }
   } else if (servico.locacao) servico = { ...servico, locacao: null }
   // Endereço do tomador em toda nota de CNPJ (Bragantina, 24/11/2026): sem ele, só o ISS retido trava (E0237).
+  // Ordem (02/12/2026): o corrigido nesta conversa, o corrigido e guardado no cliente salvo, a Receita; o CEP é
+  // conferido nos Correios (o da Receita pode ser trocado pelo da rua; os outros só ganham aviso).
   let endereco: EnderecoNacional | null = null
   let semEndereco = false
+  const avisosDoCep: string[] = []
   if (!problema && tomador) {
     const consulta = ctx.deps.consultaCnpj
+    const informado = conversa.endereco_informado ?? null
     const r = await resolverEnderecoDoTomador({
       documento: tomador.documento,
+      informado,
+      salvo: informado ? null : await enderecoSalvoDoCliente(ctx.deps.db, tenantId, tomador.documento),
       consulta: consulta?.endereco ? { endereco: (cnpj) => (consulta.endereco as NonNullable<ConsultaCnpj['endereco']>)(cnpj) } : null,
+      cep: ctx.deps.consultaCep,
     })
     endereco = r.endereco
+    if (r.avisoCep) avisosDoCep.push(r.avisoCep)
     if (retencao?.iss && !endereco) problema = 'ENDERECO_TOMADOR'
     else if (r.consultaFalhou) {
       semEndereco = true
@@ -840,7 +870,7 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
     local ? rotuloDoLocal(local, servico.codigo) : servico.obra && sede ? rotuloDoLocal(sede, servico.codigo) : null,
     endereco,
     semEndereco,
-    naLocacao ? avisosDaLocacao(servico.codigo, regime) : [],
+    [...avisosDoCep, ...(naLocacao ? avisosDaLocacao(servico.codigo, regime) : [])],
     competenciaDaNota,
   )
   return perguntar ? [resumo, TEXTOS.perguntaInfoComplementar, TEXTOS.semInfoComplementar] : [resumo]
@@ -1355,6 +1385,21 @@ async function responderEtapa(ctx: Contexto, pedido: Pedido, texto: string): Pro
         }
         return escolherDescricao(ctx, pedido, texto)
       }
+      // Endereço do tomador (E0240, 02/12/2026): "CEP do tomador 13244-238" ou "endereço do tomador: ...", a qualquer
+      // momento do resumo; depois da recusa E0240, o CEP ou o endereço sozinhos.
+      if (!pedido.conversa.tomador_nao_informado) {
+        const problema = pedido.conversa.retencao_problema
+        const correcao = lerCorrecaoDeEndereco(texto, pedido.conversa.endereco ?? null, {
+          aberto: pedido.conversa.aguardando_cep === true,
+          obraAberta: problema === 'OBRA_SEM_DADOS' || problema === 'LOCACAO_SEM_DADOS',
+        })
+        if (correcao) return corrigirEndereco(ctx, pedido, correcao)
+        if (pedido.conversa.aguardando_cep && ehConfirmarEmissao(texto)) {
+          ctx.pedidoId = pedido.id
+          await responder(ctx, TEXTO_PEDE_O_CEP)
+          return true
+        }
+      }
       if (pedido.conversa.info_aberta && !pedido.conversa.corrigindo) return responderInfoComplementar(ctx, pedido, texto)
       if (ehConfirmarEmissao(texto)) {
         ctx.pedidoId = pedido.id
@@ -1442,6 +1487,29 @@ async function descartar(ctx: Contexto, pedido: Pedido, texto: string = TEXTOS.d
     [pedido.id, ctx.agora],
   )
   await responder(ctx, texto)
+}
+
+export const TEXTO_PEDE_O_CEP = `Antes de reenviar, me mande o CEP certo do cliente. ${JEITO_DE_CORRIGIR_ENDERECO}`
+
+/** CEP ou endereço do tomador corrigido: o mesmo pedido, com o endereço novo, e o resumo de novo para *confirmar*. */
+async function corrigirEndereco(ctx: Contexto, pedido: Pedido, correcao: ReturnType<typeof lerCorrecaoDeEndereco>): Promise<boolean> {
+  ctx.pedidoId = pedido.id
+  if (!correcao) return false
+  if (!correcao.ok) {
+    await responder(ctx, correcao.texto)
+    return true
+  }
+  const conversa: Conversa = {
+    ...pedido.conversa,
+    endereco_informado: correcao.endereco,
+    aguardando_cep: false,
+    corrigindo: false,
+    // A pergunta das informações complementares não volta por causa do endereço.
+    info_aberta: false,
+  }
+  logEvent('agente.pedido_corrigido', { request_id: pedido.id, mudou: 'endereco_tomador' })
+  await enviarResumo(ctx, pedido.id, pedido.tenant_id, conversa)
+  return true
 }
 
 /**
@@ -1696,7 +1764,12 @@ async function confirmar(ctx: Contexto, pedido: Pedido): Promise<void> {
           competencia: competenciaDoPedido(pedido.conversa.competencia, ctx.agora),
         },
       )
-      const nota = await createOrGetInvoice(tx, pedido.tenant_id, { external_id: pedido.id, payload: payload as unknown as InvoicePayload })
+      // Reenvio depois de recusa (E0240): nota nova, com outro `external_id` (o da recusada é o id do pedido).
+      const reemissao = pedido.conversa.reemissao ?? 0
+      const nota = await createOrGetInvoice(tx, pedido.tenant_id, {
+        external_id: reemissao > 0 ? `${pedido.id}:${reemissao}` : pedido.id,
+        payload: payload as unknown as InvoicePayload,
+      })
       await tx.query('update nofiscal.fiscal_requests set invoice_id = $2 where id = $1', [pedido.id, nota.id])
       // Cliente salvo e outro código nesta nota (Lucca, 17/11/2026): o cliente passa a sair com ele, e a próxima nota
       // para ele repete o código.
@@ -1717,12 +1790,24 @@ async function confirmar(ctx: Contexto, pedido: Pedido): Promise<void> {
       return
     }
     logEvent('agente.pedido_confirmado', { request_id: pedido.id, invoice_id: criada.nota.id, tenant_id: pedido.tenant_id })
-    await responder(
-      ctx,
-      criada.modeloAtualizado
-        ? `${TEXTOS.emitindo}\n\nGuardei o código ${formatarCodigoServico(servico.codigo)} no cliente ${criada.modeloAtualizado}: as próximas notas para ele saem com esse código.`
-        : TEXTOS.emitindo,
-    )
+    // Endereço corrigido nesta conversa: fica no cliente salvo (todos os deste documento), para as próximas notas.
+    // Sem cliente salvo, ele vai junto se a pessoa aceitar salvar o cliente depois da nota. Falha aqui não desfaz a nota.
+    let clientesComEndereco: string[] = []
+    const enderecoCorrigido = pedido.conversa.endereco_informado
+    if (enderecoCorrigido && tomador?.documento) {
+      try {
+        clientesComEndereco = await gravarEnderecoNoCliente(db, { tenantId: pedido.tenant_id, documento: tomador.documento, endereco: enderecoCorrigido, agora: ctx.agora })
+      } catch (error) {
+        logEvent('agente.endereco_cliente_nao_salvo', { request_id: pedido.id, error_name: error instanceof Error ? error.name : 'unknown' })
+      }
+    }
+    const extras = [
+      criada.modeloAtualizado &&
+        `Guardei o código ${formatarCodigoServico(servico.codigo)} no cliente ${criada.modeloAtualizado}: as próximas notas para ele saem com esse código.`,
+      clientesComEndereco.length > 0 &&
+        `Guardei o endereço novo no cliente ${clientesComEndereco.join(', ')}: as próximas notas para ele saem com esse endereço.`,
+    ].filter(Boolean)
+    await responder(ctx, extras.length ? `${TEXTOS.emitindo}\n\n${extras.join('\n\n')}` : TEXTOS.emitindo)
     return
   }
 
@@ -1977,6 +2062,8 @@ async function salvarModelo(ctx: Contexto, pedido: Pedido): Promise<void> {
     descricao: servico.descricao,
     invoiceId: pedido.invoice_id,
     agora: ctx.agora,
+    // Só o endereço que a pessoa corrigiu nesta conversa; o da Receita é consultado de novo a cada nota.
+    endereco: pedido.conversa.endereco_informado ?? null,
   })
   if (id) {
     await atualizarPedido(ctx.deps.db, pedido.id, null, pedido.conversa, ctx.agora)

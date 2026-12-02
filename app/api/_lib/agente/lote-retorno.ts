@@ -18,6 +18,7 @@ import type { EntregasDeps } from './entregas.js'
 import { mensagem } from './formato.js'
 import { dentroDaJanela } from './janela.js'
 import { linksDoSite } from './links.js'
+import { CORRIGIR_CEP_NA_PLANILHA, E0240 } from '../endereco-tomador.js'
 import { centavosDe, lerValor, motivoDoProblema, reaisDeCentavos } from './lote.js'
 import { numeroDaNota } from './notas.js'
 import { TEXTO_VER_NOTA } from './planos.js'
@@ -63,13 +64,19 @@ const SITUACAO: Record<string, string> = {
 
 const EMITIDAS = new Set(['issued', 'cancel_requested', 'cancelled'])
 
+/** A contagem que os textos do retorno leem (`cepDoTomador` opcional: E0240). */
+export type ContagemDoRetorno = Omit<ReturnType<typeof contagemDoRetorno>, 'cepDoTomador'> & { cepDoTomador?: number }
+
 /** Contagem do retorno: emitidas, recusadas pela Sefin e linhas que não viraram nota (problema na planilha). */
 export function contagemDoRetorno(itens: ItemDoRetorno[]) {
   let emitidas = 0
   let recusadas = 0
   let naFila = 0
+  /** Recusadas por CEP do tomador (E0240): o retorno diz como corrigir pela planilha. */
+  let cepDoTomador = 0
   let total = 0n
   for (const i of itens) {
+    if (i.status === 'rejected' && i.last_error_code === E0240) cepDoTomador++
     if (i.status && EMITIDAS.has(i.status)) {
       emitidas++
       const valor = typeof (i.payload as PayloadDaNota).valor === 'string' ? lerValor((i.payload as PayloadDaNota).valor as string) : null
@@ -77,7 +84,7 @@ export function contagemDoRetorno(itens: ItemDoRetorno[]) {
     } else if (i.status === 'rejected') recusadas++
     else if (i.status && PENDENTES.has(i.status)) naFila++
   }
-  return { emitidas, recusadas, naFila, naoEmitidas: itens.length - emitidas - recusadas - naFila, valorEmitido: reaisDeCentavos(total) }
+  return { emitidas, recusadas, naFila, naoEmitidas: itens.length - emitidas - recusadas - naFila, valorEmitido: reaisDeCentavos(total), cepDoTomador }
 }
 
 /** Campo do CSV: aspas quando precisa, e texto que o Excel leria como fórmula vai com um apóstrofo na frente. */
@@ -104,7 +111,10 @@ function primeiraIgual(itens: ItemDoRetorno[], item: ItemDoRetorno): number | nu
 
 /** O motivo de uma linha no retorno: problema da planilha (ou bloqueio) ou a recusa da Sefin. */
 export function motivoDoItem(itens: ItemDoRetorno[], item: ItemDoRetorno): string {
-  if (item.status === 'rejected') return `${item.last_error_code ?? '-'}: ${item.last_error ?? 'sem motivo informado'}`
+  if (item.status === 'rejected') {
+    const motivo = `${item.last_error_code ?? '-'}: ${item.last_error ?? 'sem motivo informado'}`
+    return item.last_error_code === E0240 ? `${motivo} ${CORRIGIR_CEP_NA_PLANILHA}` : motivo
+  }
   if (!item.problema) return ''
   const lido = (item.payload as PayloadDaNota).lido
   return motivoDoProblema(item.problema, {
@@ -220,10 +230,20 @@ async function concluirLote(deps: EntregasDeps, lote: LoteEmitindo, agora: Date)
 
 const juntar = (partes: string[]) => (partes.length > 1 ? `${partes.slice(0, -1).join(', ')} e ${partes.at(-1)}` : partes[0])
 
+/**
+ * Recusas por CEP do tomador (E0240, 02/12/2026): a Receita tem o CEP antigo. Pela planilha, as colunas `tomador_*`
+ * valem no lugar dela; pelo painel, *Corrigir endereço* em Relatórios reemite a nota.
+ */
+export function textoDoCepNoRetorno(c: { cepDoTomador?: number }): string | null {
+  const n = c.cepDoTomador ?? 0
+  if (!n) return null
+  return `${n === 1 ? '1 nota foi recusada' : `${n} notas foram recusadas`} pelo CEP do cliente (E0240), quase sempre o CEP antigo que ainda está na Receita. Para corrigir, preencha na linha as colunas tomador_cep, tomador_logradouro, tomador_numero, tomador_bairro e tomador_municipio e envie de novo (elas valem no lugar da Receita), ou use *Corrigir endereço* na nota em Relatórios.`
+}
+
 /** Texto do e-mail do retorno. Sem o .zip anexo (acima do limite), os PDFs ficam em Minha conta → Relatórios. */
 export function textoDoRetorno(
   lote: { created_at: Date; arquivo_nome: string | null },
-  c: ReturnType<typeof contagemDoRetorno>,
+  c: ContagemDoRetorno,
   arquivos: { csv: string; zip: string | null },
   relatorios: string,
 ): string {
@@ -236,6 +256,7 @@ export function textoDoRetorno(
   return [
     `Planilha de ${dataBr(lote.created_at)}${lote.arquivo_nome ? ` (${lote.arquivo_nome})` : ''} concluída: ${juntar(partes)}.`,
     c.emitidas ? `Valor emitido: ${formatarReais(c.valorEmitido)}.` : null,
+    textoDoCepNoRetorno(c),
     c.naFila ? 'As notas que ainda estão na fila aparecem em Relatórios quando a Sefin responder.' : null,
     arquivos.zip
       ? `A situação de cada linha está em ${arquivos.csv} e os PDFs e XMLs em ${arquivos.zip}. Tudo também fica em Relatórios: ${relatorios}`
@@ -253,7 +274,7 @@ export function textoDoRetorno(
  */
 export function avisoDoRetorno(
   lote: { created_at: Date },
-  c: ReturnType<typeof contagemDoRetorno>,
+  c: ContagemDoRetorno,
   destino: { email: string; pdfsNoEmail: boolean },
   relatorios: string,
 ): string {
@@ -270,6 +291,7 @@ export function avisoDoRetorno(
       c.emitidas && !destino.pdfsNoEmail
         ? `O retorno (CSV) foi para ${destino.email}; os PDFs estão em Minha conta → Relatórios: ${relatorios}`
         : `O retorno (CSV)${c.emitidas ? ' e os PDFs' : ''} ${c.emitidas ? 'foram' : 'foi'} para ${destino.email}. Tudo também em Minha conta → Relatórios: ${relatorios}`,
+      textoDoCepNoRetorno(c),
     ],
     acao: TEXTO_VER_NOTA,
   })

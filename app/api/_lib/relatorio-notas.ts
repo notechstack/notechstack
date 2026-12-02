@@ -26,7 +26,10 @@ import { logEvent } from './log.js'
 import { empresasDoDono } from './agente/lote.js'
 import { diaLocal } from './agente/tempo.js'
 import { renderDanfe } from './nfe/danfe.js'
-import { donoDoUsuario } from './painel-emissao.js'
+import { E0240 } from './endereco-tomador.js'
+import { donoDoUsuario, enderecoDoFormulario, REEMISSAO } from './painel-emissao.js'
+import { enderecoDoModelo } from './agente/modelos-cliente.js'
+import { enderecoValido } from './retencao.js'
 import type { SessionVerifier } from './session.js'
 
 export type RelatorioDeps = {
@@ -250,7 +253,11 @@ async function listar(ctx: Ctx, f: Filtros, b: Record<string, unknown>): Promise
   if (f.tipo === 'nfse') {
     const [{ rows }, { rows: contagem }, { rows: tot }] = await Promise.all([
       ctx.db.query<Record<string, unknown>>(
-        `select i.id, i.created_at, i.issued_at, i.status, i.dps_numero, i.chave_acesso, i.last_error,
+        `select i.id, i.created_at, i.issued_at, i.status, i.dps_numero, i.chave_acesso, i.last_error, i.last_error_code,
+                i.payload -> 'tomador' -> 'endereco' as tomador_endereco,
+                case when i.status = 'rejected' and i.last_error_code = '${E0240}'
+                     then exists (select 1 from nofiscal.fiscal_invoices j where j.tenant_id = i.tenant_id and j.external_id = '${REEMISSAO}' || i.id::text)
+                end as reemitida,
                 substring(i.xml_nfse from '<nNFSe>([0-9]+)</nNFSe>') as n_nfse,
                 (i.xml_nfse is not null) as tem_xml,
                 t.id as tenant_id, t.cnpj, t.razao_social, t.codigo_servico_nacional as codigo_da_empresa,
@@ -315,6 +322,12 @@ async function listar(ctx: Ctx, f: Filtros, b: Record<string, unknown>): Promise
           codigo_tributacao: r.codigo ?? r.codigo_da_empresa,
           valor: r.valor,
           motivo: r.status === 'rejected' ? r.last_error : null,
+          // Recusa E0240 (CEP do tomador, 02/12/2026) com tomador brasileiro, ainda não reemitida: o painel oferece
+          // *Corrigir endereço* com os campos já preenchidos com o endereço que foi na nota.
+          corrigir_endereco:
+            r.status === 'rejected' && r.last_error_code === E0240 && r.reemitida === false && r.tomador_documento
+              ? { formulario: enderecoDoFormulario(enderecoDoModelo(enderecoValido(r.tomador_endereco))) }
+              : null,
           tem_pdf: temArquivo,
           tem_xml: temArquivo,
           entregas: r.entregas,

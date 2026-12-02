@@ -425,6 +425,7 @@
           <div class="nf-acoes">
             <button type="button" class="fi-btn fi-btn--tinta" id="fa-av-emitir">Emitir nota</button>
             <button type="button" class="fi-link-btn" id="fa-av-corrigir">Corrigir</button>
+            <button type="button" class="fi-link-btn" id="fa-av-corrigir-end" hidden>Corrigir endereço do cliente</button>
           </div>
         </div>
       </section>
@@ -478,6 +479,19 @@
           <div><dt>Na fila</dt><dd id="fa-rel-fila">—</dd></div>
         </dl>
         <p class="nf-aviso" id="fa-aviso-rel" role="status" hidden></p>
+        <div class="nf-bloco" id="fa-rc" hidden>
+          <h3 class="nf-h3" id="fa-rc-titulo" tabindex="-1">Corrigir o endereço e reemitir</h3>
+          <p class="nf-dica" id="fa-rc-sobre"></p>
+          <fieldset class="nf-grupo">
+            <legend>Endereço do cliente</legend>
+            <div class="nf-campo"><label for="fa-rc-cep">CEP</label><input id="fa-rc-cep" autocomplete="off" maxlength="9" inputmode="numeric" placeholder="12900-000"></div><div class="nf-campo"><label for="fa-rc-logradouro">Rua</label><input id="fa-rc-logradouro" autocomplete="off" maxlength="255"></div><div class="nf-campo"><label for="fa-rc-numero">Número</label><input id="fa-rc-numero" autocomplete="off" maxlength="60" placeholder="120 ou s/n"></div><div class="nf-campo"><label for="fa-rc-complemento">Complemento (opcional)</label><input id="fa-rc-complemento" autocomplete="off" maxlength="156"></div><div class="nf-campo"><label for="fa-rc-bairro">Bairro</label><input id="fa-rc-bairro" autocomplete="off" maxlength="60"></div><div class="nf-campo"><label for="fa-rc-municipio">Cidade</label><input id="fa-rc-municipio" autocomplete="off" maxlength="80" list="fa-av-local-lista" placeholder="Bragança Paulista/SP"></div>
+          </fieldset>
+          <p class="nf-aviso" id="fa-aviso-rc" role="status" hidden></p>
+          <div class="nf-acoes">
+            <button type="button" class="fi-btn fi-btn--tinta" id="fa-rc-reemitir">Reemitir a nota</button>
+            <button type="button" class="fi-link-btn" id="fa-rc-fechar">Fechar</button>
+          </div>
+        </div>
         <p class="nf-vazio nf-rel-vazio" id="fa-rel-vazio" hidden></p>
         <div class="nf-tabela-rolagem" id="fa-rel-rolagem" role="region" aria-labelledby="fa-rel-titulo" tabindex="0" hidden>
           <table class="nf-tabela nf-tabela--notas nf-tabela--lote" id="fa-tabela-notas">

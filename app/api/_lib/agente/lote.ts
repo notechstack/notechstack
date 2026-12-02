@@ -8,7 +8,8 @@ import { createHash } from 'node:crypto'
 import { unzipSync } from 'fflate'
 import { readSheet } from 'read-excel-file/universal'
 import type { Db, Queryable } from '../db.js'
-import { lerEnderecoEscrito, registrarSemEndereco } from '../endereco-tomador.js'
+import { conferirCepDoTomador, type ConsultaCep, type OrigemDoEndereco } from '../cep-tomador.js'
+import { enderecosSalvosDosClientes, lerEnderecoEscrito, registrarSemEndereco } from '../endereco-tomador.js'
 import { createOrGetInvoice } from '../invoices.js'
 import { CODIGOS_COM_EVENTO, issNoLocalDaPrestacao, motivoDoLocal, PROBLEMAS_DE_LOCAL, problemaDoLocal, resolverMunicipio } from '../local-prestacao.js'
 import { competenciaBr, conferirCompetencia, MESES_RETROATIVOS, mesDoInstante, normalizarCompetencia } from '../competencia.js'
@@ -642,6 +643,8 @@ export type ItemDoLote = {
   valor?: string
   /** Tomador com CNPJ cujo endereço a Receita não deu agora: a nota sai sem endereço (só o resumo usa). */
   semEndereco?: boolean
+  /** CEP do tomador (cep-tomador.ts): `ajustado` = o da Receita trocado pelo da rua; `suspeito` = a Sefin deve recusar. */
+  cep?: 'ajustado' | 'suspeito'
 }
 
 const lido = (celulas: LinhaLida['celulas']) =>
@@ -962,8 +965,33 @@ const CONSULTAS_EM_PARALELO = 6
  * colunas `tomador_*`. Um pedido por CNPJ, até `CONSULTAS_EM_PARALELO` ao mesmo tempo. Sem endereço: com ISS retido a
  * linha fica com `ENDERECO_TOMADOR` (E0237); sem, a nota sai sem endereço e a linha fica com `semEndereco`.
  */
-export async function completarEnderecos(itens: ItemDoLote[], consulta: EnderecoDoTomador | null | undefined): Promise<void> {
-  type P = { tomador?: { cnpj?: string; endereco?: EnderecoNacional }; retencao?: Retencao }
+export async function completarEnderecos(
+  itens: ItemDoLote[],
+  consulta: EnderecoDoTomador | null | undefined,
+  /**
+   * E0240 (02/12/2026): `db` traz o endereço corrigido e guardado no cliente salvo (vale no lugar da Receita, abaixo
+   * das colunas `tomador_*`); `cep` confere o CEP nos Correios (o da Receita pode ser trocado pelo da rua).
+   */
+  extras: { db?: Queryable | null; cep?: ConsultaCep | null } = {},
+): Promise<void> {
+  type P = { tomador?: { cnpj?: string; cpf?: string; endereco?: EnderecoNacional }; retencao?: Retencao }
+  const origem = new Map<ItemDoLote, OrigemDoEndereco>()
+  for (const i of itens) if (!i.problema && (i.payload as P).tomador?.endereco) origem.set(i, 'informado')
+  // Corrigido no cliente salvo: antes da Receita.
+  if (extras.db) {
+    const semEndereco = itens.filter((i) => {
+      const t = (i.payload as P).tomador
+      return i.tenantId && t && (t.cnpj || t.cpf) && !t.endereco
+    })
+    const pares = semEndereco.map((i) => ({ tenantId: i.tenantId as string, documento: ((i.payload as P).tomador?.cnpj ?? (i.payload as P).tomador?.cpf) as string }))
+    const salvos = await enderecosSalvosDosClientes(extras.db, pares)
+    semEndereco.forEach((item, n) => {
+      const salvo = salvos.get(`${pares[n].tenantId}:${pares[n].documento}`)
+      if (!salvo) return
+      ;((item.payload as P).tomador as { endereco?: EnderecoNacional }).endereco = salvo
+      origem.set(item, 'cliente')
+    })
+  }
   const precisam = itens.filter((i) => {
     const p = i.payload as P
     return p.tomador?.cnpj && !p.tomador.endereco
@@ -981,13 +1009,41 @@ export async function completarEnderecos(itens: ItemDoLote[], consulta: Endereco
   for (const item of precisam) {
     const p = item.payload as P
     const endereco = achados.get(p.tomador?.cnpj as string) ?? null
-    if (endereco) (p.tomador as { endereco?: EnderecoNacional }).endereco = endereco
-    else if (p.retencao?.iss) {
+    if (endereco) {
+      ;(p.tomador as { endereco?: EnderecoNacional }).endereco = endereco
+      origem.set(item, 'receita')
+    } else if (p.retencao?.iss) {
       if (!item.problema) item.problema = 'ENDERECO_TOMADOR'
     } else item.semEndereco = true
   }
   const sem = precisam.filter((i) => i.semEndereco).length
   if (sem) registrarSemEndereco('planilha', { notas: sem })
+  await conferirCepsDoLote(itens, origem, extras.cep ?? null)
+}
+
+/** CEP de cada linha pronta conferido uma vez por endereço, até `CONSULTAS_EM_PARALELO` ao mesmo tempo. */
+async function conferirCepsDoLote(itens: ItemDoLote[], origem: Map<ItemDoLote, OrigemDoEndereco>, cep: ConsultaCep | null): Promise<void> {
+  type T = { tomador: { endereco: EnderecoNacional } }
+  const alvo = itens.filter((i) => !i.problema && origem.has(i))
+  const chave = (i: ItemDoLote) => `${origem.get(i)}:${JSON.stringify((i.payload as T).tomador.endereco)}`
+  const unicos = [...new Map(alvo.map((i) => [chave(i), i])).values()]
+  const conferidos = new Map<string, Awaited<ReturnType<typeof conferirCepDoTomador>>>()
+  let proximo = 0
+  const trabalhador = async () => {
+    while (proximo < unicos.length) {
+      const item = unicos[proximo++]
+      conferidos.set(chave(item), await conferirCepDoTomador((item.payload as T).tomador.endereco, origem.get(item) as OrigemDoEndereco, cep))
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONSULTAS_EM_PARALELO, unicos.length) }, trabalhador))
+  for (const item of alvo) {
+    const c = conferidos.get(chave(item))
+    if (!c) continue
+    if (c.ajuste) {
+      ;(item.payload as T).tomador.endereco = c.endereco
+      item.cep = 'ajustado'
+    } else if (c.aviso) item.cep = 'suspeito'
+  }
 }
 
 /** O motivo que a pessoa lê, por código (o do `emission_block` nomeia a empresa). */
@@ -1177,6 +1233,21 @@ export function textoSemEndereco(prontas: ItemDoLote[]): string | null {
   return `Sem endereço do cliente: ${plural(linhas.length, 'nota sai', 'notas saem')} sem o endereço${quais}, porque não achei o CNPJ na Receita agora. Para pôr o endereço, preencha as colunas tomador_* e mande de novo.`
 }
 
+/** CEPs conferidos nos Correios (E0240): os da Receita trocados pelo da rua e os que a Sefin deve recusar. */
+export function textosDoCep(prontas: ItemDoLote[]): string[] {
+  const quais = (linhas: number[]) => (linhas.length <= 10 ? ` (${linhas.length === 1 ? 'linha' : 'linhas'} ${linhas.join(', ')})` : '')
+  const ajustadas = prontas.filter((i) => i.cep === 'ajustado').map((i) => i.linha)
+  const suspeitas = prontas.filter((i) => i.cep === 'suspeito').map((i) => i.linha)
+  const textos: string[] = []
+  if (ajustadas.length)
+    textos.push(`CEP ajustado: ${plural(ajustadas.length, 'nota sai', 'notas saem')} com o CEP da rua nos Correios no lugar do CEP antigo da Receita${quais(ajustadas)}.`)
+  if (suspeitas.length)
+    textos.push(
+      `CEP a conferir: em ${plural(suspeitas.length, 'nota', 'notas')} o CEP do cliente não existe nos Correios ou não é da cidade dele${quais(suspeitas)}, e a Sefin deve recusar (E0240). Preencha as colunas tomador_* com o endereço certo.`,
+    )
+  return textos
+}
+
 export function textoDoResumoDoLote(dados: {
   arquivo: string | null
   itens: ItemDoLote[]
@@ -1205,6 +1276,7 @@ export function textoDoResumoDoLote(dados: {
   if (competencias) numeros.push(comRotulo(competencias))
   const semEndereco = textoSemEndereco(prontas)
   if (semEndereco) numeros.push(comRotulo(semEndereco))
+  for (const t of textosDoCep(prontas)) numeros.push(comRotulo(t))
 
   const problemas: string[] = []
   for (const item of comProblema.slice(0, MAX_PROBLEMAS_NO_RESUMO)) {
@@ -1485,6 +1557,8 @@ export async function lerLoteDaPlanilha(
     agora: Date
     /** Endereço do tomador na Receita, para as linhas de CNPJ sem as colunas `tomador_*`. */
     consulta?: EnderecoDoTomador | null
+    /** Conferência do CEP do tomador nos Correios (cep-tomador.ts, E0240). */
+    cep?: ConsultaCep | null
     /** A lista nacional de serviços, para conferir a coluna `codigo_servico`. */
     catalogo?: CatalogoDeServicos | null
   },
@@ -1520,7 +1594,7 @@ export async function lerLoteDaPlanilha(
   const contexto = await contextoDoBanco(db, empresas, agora)
   if (planilha.colunas.includes('codigo_servico')) contexto.codigosDaLista = await codigosDoCatalogo(dados.catalogo)
   const itens = validarLinhas(planilha.linhas, contexto)
-  await completarEnderecos(itens, dados.consulta)
+  await completarEnderecos(itens, dados.consulta, { db, cep: dados.cep ?? null })
   const nome = nomeDoArquivo(dados.arquivo)
   const franquia = { limite: dados.limite, noMes: await notasDoMes(db, donoId, agora) }
   // Tudo o que pode falhar vem antes de gravar: se a mensagem falhar depois do lote gravado, a reentrega da Meta
@@ -1606,6 +1680,7 @@ export async function receberPlanilha(ctx: Contexto, arquivo: MensagemRecebida['
     tipo,
     agora: ctx.agora,
     consulta: enderecoDaConsulta(ctx.deps.consultaCnpj),
+    cep: ctx.deps.consultaCep ?? null,
     catalogo: ctx.deps.catalogo,
   })
   await responder(ctx, lido.ok ? lido.resumo : lido.texto)

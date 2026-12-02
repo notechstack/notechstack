@@ -510,7 +510,7 @@ describe('retorno do lote', () => {
     expect(linhas[3]).toBe('4;Escritório Toledo (12.345.678/0001-95);João 123;10,00;não emitida;;;CPF ou CNPJ do tomador inválido')
     expect(linhas[4]).toContain('igual à linha 2 (mesmo prestador, tomador, valor e código de serviço)')
     expect(linhas[5]).toBe('6;;Ana;5,00;não emitida;;;falta o CNPJ do prestador (a conta tem mais de uma empresa ativa)')
-    expect(contagemDoRetorno(itens)).toEqual({ emitidas: 1, recusadas: 1, naFila: 0, naoEmitidas: 3, valorEmitido: '1500.00' })
+    expect(contagemDoRetorno(itens)).toEqual({ emitidas: 1, recusadas: 1, naFila: 0, naoEmitidas: 3, valorEmitido: '1500.00', cepDoTomador: 0 })
   })
 
   it('texto do retorno: com o .zip anexo cita o arquivo; sem ele, manda para Minha conta → Relatórios', () => {

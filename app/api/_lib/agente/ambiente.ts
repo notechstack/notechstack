@@ -6,6 +6,7 @@ import { logEvent } from '../log.js'
 import type { EnviaWhatsApp } from './canais.js'
 import { catalogoDoSite } from './catalogo-servicos.js'
 import { whatsappGravado } from './central.js'
+import { consultaCepFromEnv } from '../cep-tomador.js'
 import { enderecoComCache } from '../endereco-tomador.js'
 import { consultaCnpjFromEnv } from './consulta-cnpj.js'
 import { NUMERO_OFICIAL_DA_NO, type ConsultaCnpj, type ConversaDeps } from './conversa.js'
@@ -66,6 +67,8 @@ export function conversaFromEnv(): ConversaDeps {
     interprete: interpreteFromEnv(),
     links,
     consultaCnpj: consultaComCache(db),
+    // CEP do tomador conferido nos Correios antes do resumo (E0240); CEP_CONSULTA=off desliga a consulta.
+    consultaCep: consultaCepFromEnv(),
     catalogo: catalogoDoSite({ site: links.site }),
     numeroProprio: numeroProprioFromEnv(),
     midia: midiaFromEnv() ?? undefined,
