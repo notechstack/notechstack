@@ -106,6 +106,10 @@ export function variaveisDoApp(s, anon) {
     WHATSAPP_NUMERO_AGENTE: NUMERO_AGENTE,
     WHATSAPP_MODELO_BOAS_VINDAS: 'nofiscal_boas_vindas_demo',
     WHATSAPP_MODELO_RESUMO: 'nofiscal_resumo_demo',
+    // WhatsApp do próprio escritório (Guias › Ajustes): ids de mentira, só para o botão aparecer. O popup da Meta não
+    // tem dublê; a conexão roda contra o dublê da Graph API com code `demo-…` (dubles/meta.mjs).
+    WHATSAPP_APP_ID: '100000000000999',
+    WHATSAPP_ES_CONFIG_ID: '100000000000998',
     RESEND_API_KEY: 're_demo_local',
     RESEND_API_URL: local(PORTAS.resend),
     AGENTE_FISCAL_EMAIL_FROM: 'nó.fiscal <notas@demo.local>',
