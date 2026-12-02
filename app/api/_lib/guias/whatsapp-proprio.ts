@@ -1,5 +1,5 @@
 // WhatsApp do próprio escritório no módulo Guias (02/12/2026). O escritório conecta o número dele pelo cadastro
-// incorporado da Meta (aba Guias › Ajustes › "Conectar meu WhatsApp"); a nó troca o `code` pelo token de integração
+// incorporado da Meta (aba Guias › Ajustes › "Conectar com o Facebook"); a nó troca o `code` pelo token de integração
 // de negócio, assina o app nó.agentes no WABA, registra o número (fora da coexistência), guarda o token e o PIN no
 // Vault e submete os três modelos das guias no WABA do escritório. As guias só saem pelo número do escritório quando
 // os três modelos estão aprovados; até lá (ou sem número), saem pelo número do nó.fiscal, como sempre.
@@ -162,7 +162,7 @@ export function entradaDoCadastro(corpo: Record<string, unknown>): EntradaDoCada
 /** Texto para o escritório a partir do erro da Meta (sem o token; o detalhe técnico vai só para a tela). */
 export function mensagemDoErro(error: unknown, etapa: 'codigo' | 'numero' | 'assinar' | 'registrar'): string {
   if (error instanceof MetaErro) {
-    if (etapa === 'codigo') return 'O cadastro na Meta expirou ou já foi usado. Clique em "Conectar meu WhatsApp" de novo.'
+    if (etapa === 'codigo') return 'O cadastro na Meta expirou ou já foi usado. Clique em "Conectar com o Facebook" de novo.'
     if (error.codigo === 133016) return 'O número passou do limite de registros da Meta (10 em 72 horas). Tente de novo mais tarde.'
     if (error.codigo === 133005 || error.codigo === 133006) {
       return 'Este número tem confirmação em duas etapas com outro PIN. Desligue a confirmação em duas etapas no WhatsApp Manager e conecte de novo.'

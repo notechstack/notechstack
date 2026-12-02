@@ -236,7 +236,7 @@ describe('conectarWhatsApp', () => {
     const { meta } = metaDeDublê({ falhar: { trocarCodigo: new MetaErro(400, 100, 36007, 'code expirado') } })
     const banco = bancoDeRoteiro()
     const r = await conectarWhatsApp({ db: banco.db, userId: USUARIO, conta: CONTA, proprio: proprio(meta), agora }, entrada)
-    expect(r).toEqual({ ok: false, mensagem: expect.stringMatching(/Conectar meu WhatsApp/) })
+    expect(r).toEqual({ ok: false, mensagem: expect.stringMatching(/Conectar com o Facebook/) })
     expect(banco.sqls().some((s) => s.includes('gravar_segredo'))).toBe(false)
   })
 

@@ -194,7 +194,7 @@ async function whatsappConectar(ctx: Ctx, corpo: Corpo): Promise<Response> {
   const proprio = ctx.deps.proprio
   if (!proprio) return errorResponse('VALIDATION_FAILED', 'A conexão do WhatsApp do escritório ainda não está disponível.')
   const entrada = entradaDoCadastro(corpo)
-  if (!entrada) throw recusar('O cadastro na Meta não terminou. Clique em "Conectar meu WhatsApp" de novo.')
+  if (!entrada) throw recusar('O cadastro na Meta não terminou. Clique em "Conectar com o Facebook" de novo.')
   const r = await conectarWhatsApp({ db: ctx.deps.db, userId: ctx.userId, conta: ctx.conta, proprio, agora: ctx.agora }, entrada)
   if (!r.ok) return errorResponse('VALIDATION_FAILED', r.mensagem, { whatsapp: (await estado(ctx)).whatsapp })
   return json(200, await estado(ctx))
