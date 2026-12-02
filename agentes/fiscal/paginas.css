@@ -285,3 +285,20 @@
   .nf-lote-acoes .fi-btn{flex:1 1 100%}
   .nf-filtros-topo .nf-menu-btn{flex:1 1 auto;justify-content:center}
 }
+
+/* Guias › Ajustes: WhatsApp do escritório (cadastro incorporado da Meta). Marcas oficiais nas cores delas. */
+.nf-marca{width:1.15em;height:1.15em;flex:none;vertical-align:-.2em}
+.nf-wa-titulo{display:flex;align-items:center;gap:12px}
+.nf-wa-titulo .nf-marca{width:clamp(28px,3.4vw,36px);height:clamp(28px,3.4vw,36px)}
+.nf-wa-passos{list-style:none;margin:18px 0;padding:0;display:grid;gap:12px}
+.nf-wa-passos li{display:flex;align-items:center;gap:12px;font-size:15px;line-height:1.4}
+.nf-wa-passos .nf-marca{width:22px;height:22px}
+.nf-wa-passo-n{display:inline-grid;place-items:center;width:24px;height:24px;flex:none;border-radius:50%;background:var(--fi-fundo-alt);font:600 12px/1 var(--font-mono,'JetBrains Mono',monospace);color:var(--fi-texto-sec)}
+.fi-btn.nf-btn-facebook{background:#1877F2;border-color:#1877F2;color:#fff}
+.fi-btn.nf-btn-facebook:hover{background:#0C63D4;border-color:#0C63D4}
+.fi-btn.nf-btn-facebook:focus-visible{outline:2px solid #1877F2;outline-offset:3px}
+.fi-btn.nf-btn-facebook[disabled]{opacity:.65;cursor:progress}
+.nf-btn-facebook .nf-marca{width:22px;height:22px}
+.nf-wa-selo{display:flex;align-items:center;gap:8px;margin:12px 0 0;font-size:13px;line-height:1.4;color:var(--fi-texto-sec)}
+.nf-wa-selo .nf-marca{width:18px;height:18px}
+.nf-wa-numero{display:inline-flex;align-items:center;gap:6px;font-weight:600}

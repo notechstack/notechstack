@@ -15,6 +15,7 @@ import { leitorGuiaClaude } from './leitor-ia.js'
 import type { LerGuiaDeps } from './leitura.js'
 import { storageFromEnv } from './storage.js'
 import { textoDoPdf } from './texto-pdf.js'
+import { proprioFromEnv, remetenteDoEscritorio, sincronizarWhatsAppProprio } from './whatsapp-proprio.js'
 
 export const LINK_BASE_PADRAO = 'https://app.notechstack.com.br'
 
@@ -38,6 +39,7 @@ export function guiasWorkerFromEnv(db: Db, env: NodeJS.ProcessEnv = process.env)
   const token = env.WHATSAPP_ACCESS_TOKEN
   const phoneNumberId = env.WHATSAPP_PHONE_NUMBER_ID
   const apiKey = env.RESEND_API_KEY
+  const proprio = proprioFromEnv(env)
   return {
     db,
     storage,
@@ -47,5 +49,8 @@ export function guiasWorkerFromEnv(db: Db, env: NodeJS.ProcessEnv = process.env)
     segredo,
     linkBase: env.GUIAS_LINK_BASE_URL || LINK_BASE_PADRAO,
     teto: tetoFromEnv(env),
+    // WhatsApp do próprio escritório (cadastro incorporado): o remetente por escritório e a conferência dos modelos.
+    remetentes: (conta) => remetenteDoEscritorio(db, conta, { graphUrl: env.WHATSAPP_GRAPH_URL || undefined }),
+    ...(proprio ? { sincronizarProprios: () => sincronizarWhatsAppProprio({ db, meta: proprio.meta }) } : {}),
   }
 }

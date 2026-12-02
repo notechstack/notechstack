@@ -37,10 +37,16 @@ export type GuiasWorkerDeps = {
   segredo: string
   /** `GUIAS_LINK_BASE_URL`: onde mora /g/ (padrão https://app.notechstack.com.br). */
   linkBase: string
-  /** Contatos únicos no WhatsApp em 24 h, somados entre escritórios. */
+  /** Contatos únicos no WhatsApp em 24 h, somados entre escritórios (só o número do nó.fiscal conta). */
   teto: number
+  /** Número do próprio escritório (whatsapp-proprio.ts), quando conectado e com os modelos aprovados; `null` = nó.fiscal. */
+  remetentes?: (conta: string) => Promise<RemetenteDaGuia | null>
+  /** Conferência dos modelos no WABA dos escritórios e retenção da central deles, a cada rodada. */
+  sincronizarProprios?: () => Promise<unknown>
   now?: () => Date
 }
+
+export type RemetenteDaGuia = { canal: CanalWhatsAppGuias; phoneNumberId: string }
 
 export type ResumoGuias = { lidas: number; disparadas: number; falharam: number; adiadas_pelo_teto: number; lembretes: number }
 
@@ -52,10 +58,35 @@ export async function rodadaDeGuias(deps: GuiasWorkerDeps): Promise<ResumoGuias>
   } catch (error) {
     logEvent('guias.leitura_rodada_falhou', { error_name: error instanceof Error ? error.name : 'unknown' })
   }
+  if (deps.sincronizarProprios) {
+    await deps.sincronizarProprios().catch((error: unknown) =>
+      logEvent('guias.whatsapp_sincronizar_falhou', { error_name: error instanceof Error ? error.name : 'unknown' }),
+    )
+  }
   const teto = await contatosDoDia(deps.db, now())
-  const disparo = await dispararAgendadas(deps, now, teto)
-  const lembretes = await enviarLembretes(deps, now, teto)
+  const remetente = remetentesDaRodada(deps)
+  const disparo = await dispararAgendadas(deps, now, teto, remetente)
+  const lembretes = await enviarLembretes(deps, now, teto, remetente)
   return { lidas, ...disparo, lembretes }
+}
+
+type Remetente = (conta: string) => Promise<RemetenteDaGuia | null>
+
+/** Um remetente por escritório por rodada; falha ao montar o do escritório volta para o número do nó.fiscal. */
+function remetentesDaRodada(deps: GuiasWorkerDeps): Remetente {
+  const cache = new Map<string, Promise<RemetenteDaGuia | null>>()
+  return (conta) => {
+    if (!deps.remetentes) return Promise.resolve(null)
+    let r = cache.get(conta)
+    if (!r) {
+      r = deps.remetentes(conta).catch((error: unknown) => {
+        logEvent('guias.whatsapp_remetente_falhou', { conta, error_name: error instanceof Error ? error.name : 'unknown' })
+        return null
+      })
+      cache.set(conta, r)
+    }
+    return r
+  }
 }
 
 type Teto = { usados: Set<string> }
@@ -63,7 +94,8 @@ type Teto = { usados: Set<string> }
 async function contatosDoDia(db: Db, agora: Date): Promise<Teto> {
   const { rows } = await db.query<{ destino: string }>(
     `select distinct destino from nofiscal.guia_envios
-      where canal = 'whatsapp' and status <> 'falhou' and created_at > $1::timestamptz - interval '24 hours'`,
+      where canal = 'whatsapp' and status <> 'falhou' and remetente_numero_id is null
+        and created_at > $1::timestamptz - interval '24 hours'`,
     [agora],
   )
   return { usados: new Set(rows.map((r) => r.destino)) }
@@ -75,17 +107,21 @@ function cabe(teto: Teto, limite: number, destinos: string[]): boolean {
   return teto.usados.size + novos.length <= limite
 }
 
-type Envio = { guiaId: string; conta: string; canal: 'whatsapp' | 'email'; destino: string; motivo: 'envio' | 'lembrete' | 'segunda_via'; modelo: string | null; chave: string }
+type Envio = {
+  guiaId: string; conta: string; canal: 'whatsapp' | 'email'; destino: string; motivo: 'envio' | 'lembrete' | 'segunda_via'; modelo: string | null; chave: string
+  /** `phone_number_id` do escritório quando sai pelo número dele; sem ele, o número do nó.fiscal. */
+  remetente?: string | null
+}
 
 /** Reivindica a mensagem: só quem insere a chave (ou retoma uma que falhou) envia. */
 export async function reivindicar(db: Pick<Db, 'query'>, e: Envio): Promise<string | null> {
   const { rows } = await db.query<{ id: string }>(
-    `insert into nofiscal.guia_envios (guia_id, escritorio_tenant_id, canal, destino, motivo, modelo, chave)
-     values ($1, $2, $3, $4, $5, $6, $7)
-     on conflict (chave) do update set status = 'pendente', erro = null, created_at = now()
+    `insert into nofiscal.guia_envios (guia_id, escritorio_tenant_id, canal, destino, motivo, modelo, chave, remetente_numero_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)
+     on conflict (chave) do update set status = 'pendente', erro = null, created_at = now(), remetente_numero_id = excluded.remetente_numero_id
        where nofiscal.guia_envios.status = 'falhou'
      returning id`,
-    [e.guiaId, e.conta, e.canal, e.destino, e.motivo, e.modelo, e.chave],
+    [e.guiaId, e.conta, e.canal, e.destino, e.motivo, e.modelo, e.chave, e.remetente ?? null],
   )
   return rows[0]?.id ?? null
 }
@@ -134,7 +170,7 @@ const canaisDe = (g: Pick<Agendada, 'whatsapps' | 'emails' | 'sair_whatsapp_em' 
   emails: g.sair_email_em ? [] : g.emails,
 })
 
-async function dispararAgendadas(deps: GuiasWorkerDeps, now: () => Date, teto: Teto) {
+async function dispararAgendadas(deps: GuiasWorkerDeps, now: () => Date, teto: Teto, remetente: Remetente) {
   const resumo = { disparadas: 0, falharam: 0, adiadas_pelo_teto: 0 }
   const { rows } = await deps.db.query<Agendada>(
     `${SELECT_DA_GUIA}
@@ -152,9 +188,12 @@ async function dispararAgendadas(deps: GuiasWorkerDeps, now: () => Date, teto: T
         continue
       }
       const canais = canaisDe(g)
-      const whatsapps = deps.whatsapp ? canais.whatsapps : []
+      const proprio = canais.whatsapps.length ? await remetente(g.conta) : null
+      const whatsapp = proprio?.canal ?? deps.whatsapp
+      const whatsapps = whatsapp ? canais.whatsapps : []
       const emails = deps.email ? canais.emails : []
-      if (!cabe(teto, deps.teto, whatsapps)) {
+      // O teto diário é do número do nó.fiscal; o número do escritório segue o limite da Meta para ele.
+      if (!proprio && !cabe(teto, deps.teto, whatsapps)) {
         resumo.adiadas_pelo_teto++
         continue
       }
@@ -186,14 +225,18 @@ async function dispararAgendadas(deps: GuiasWorkerDeps, now: () => Date, teto: T
       let mediaId: string | null = null
       for (const numero of whatsapps) {
         const msg = mensagemDeEnvio(dados, { mediaId: '', nome: g.pdf_nome })
-        const id = await reivindicar(deps.db, { guiaId: g.id, conta: g.conta, canal: 'whatsapp', destino: numero, motivo: 'envio', modelo: msg.nome, chave: `envio:${g.id}:whatsapp:${numero}` })
+        const id = await reivindicar(deps.db, {
+          guiaId: g.id, conta: g.conta, canal: 'whatsapp', destino: numero, motivo: 'envio', modelo: msg.nome, chave: `envio:${g.id}:whatsapp:${numero}`,
+          remetente: proprio?.phoneNumberId ?? null,
+        })
         if (!id) continue
-        teto.usados.add(numero)
-        const whatsapp = deps.whatsapp as CanalWhatsAppGuias
+        if (!proprio) teto.usados.add(numero)
+        const canal = whatsapp as CanalWhatsAppGuias
         const r = await comTentativas(async () => {
-          mediaId ??= await whatsapp.subirMidia(anexo)
+          // A mídia é do número que envia: a subida é pelo mesmo canal.
+          mediaId ??= await canal.subirMidia(anexo)
           const pronta = mensagemDeEnvio(dados, { mediaId, nome: g.pdf_nome })
-          return whatsapp.enviarModelo(numero, pronta.nome, pronta.parametros, pronta.extras)
+          return canal.enviarModelo(numero, pronta.nome, pronta.parametros, pronta.extras)
         })
         await concluirEnvio(deps.db, id, r)
       }
@@ -250,7 +293,7 @@ export function emailDaGuia(d: DadosDaMensagem, link: string): { assunto: string
 
 type ParaLembrar = Agendada & { delta: number; lembretes_enviados: number; hora_envio: number }
 
-async function enviarLembretes(deps: GuiasWorkerDeps, now: () => Date, teto: Teto): Promise<number> {
+async function enviarLembretes(deps: GuiasWorkerDeps, now: () => Date, teto: Teto, remetente: Remetente): Promise<number> {
   const agora = now()
   const hoje = diaLocal(agora)
   const hora = partesLocais(agora).hora
@@ -273,18 +316,23 @@ async function enviarLembretes(deps: GuiasWorkerDeps, now: () => Date, teto: Tet
     try {
       const canais = canaisDe(g)
       // WhatsApp primeiro; sem WhatsApp (ou "SAIR" nele), o lembrete vai por e-mail.
-      const whatsapps = deps.whatsapp ? canais.whatsapps : []
+      const proprio = canais.whatsapps.length ? await remetente(g.conta) : null
+      const whatsapp = proprio?.canal ?? deps.whatsapp
+      const whatsapps = whatsapp ? canais.whatsapps : []
       const emails = whatsapps.length || !deps.email ? [] : canais.emails
-      if (!cabe(teto, deps.teto, whatsapps)) continue
+      if (!proprio && !cabe(teto, deps.teto, whatsapps)) continue
       const quando = g.delta === 0 ? 'hoje' : g.delta === -1 ? 'amanhã' : `em ${-g.delta} dias`
       const dados = { guiaId: g.id, escritorio: g.escritorio, empresa: g.empresa, tipo: g.tipo, competencia: g.competencia, valorCentavos: Number(g.valor_centavos), vencimento: g.vencimento }
       let saiu = false
       for (const numero of whatsapps) {
         const msg = mensagemDeLembrete(dados, quando)
-        const id = await reivindicar(deps.db, { guiaId: g.id, conta: g.conta, canal: 'whatsapp', destino: numero, motivo: 'lembrete', modelo: msg.nome, chave: `lembrete:${g.id}:${hoje}:whatsapp:${numero}` })
+        const id = await reivindicar(deps.db, {
+          guiaId: g.id, conta: g.conta, canal: 'whatsapp', destino: numero, motivo: 'lembrete', modelo: msg.nome, chave: `lembrete:${g.id}:${hoje}:whatsapp:${numero}`,
+          remetente: proprio?.phoneNumberId ?? null,
+        })
         if (!id) continue
-        teto.usados.add(numero)
-        const r = await comTentativas(() => (deps.whatsapp as CanalWhatsAppGuias).enviarModelo(numero, msg.nome, msg.parametros, msg.extras))
+        if (!proprio) teto.usados.add(numero)
+        const r = await comTentativas(() => (whatsapp as CanalWhatsAppGuias).enviarModelo(numero, msg.nome, msg.parametros, msg.extras))
         await concluirEnvio(deps.db, id, r)
         saiu ||= r.ok
       }
