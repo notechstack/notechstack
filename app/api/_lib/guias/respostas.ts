@@ -25,6 +25,11 @@ export type RespostasDeps = {
   email: EnviaEmail | null
   storage: ArmazemDeGuias | null
   now?: () => Date
+  /** Mensagem que chegou no número do próprio escritório (whatsapp-proprio.ts): só os contatos deste escritório. */
+  escritorio?: string
+  /** No número do escritório não há link wa.me para ele mesmo; na coexistência, o escritório já vê a conversa no app do
+   * celular, então a mensagem livre não vira e-mail nem confirmação automática. */
+  noNumeroDoEscritorio?: { coexistencia: boolean }
 }
 
 type Contato = {
@@ -65,8 +70,9 @@ export async function tratarRespostaDeGuia(deps: RespostasDeps, msg: MensagemRec
        join nofiscal.fiscal_tenants t on t.id = c.escritorio_tenant_id
        left join nofiscal.guia_regras r on r.escritorio_tenant_id = c.escritorio_tenant_id
       where $1 = any(c.whatsapps) and c.ativo and nofiscal.guias_ligado(c.escritorio_tenant_id)
+        and ($2::uuid is null or c.escritorio_tenant_id = $2::uuid)
       order by c.updated_at desc`,
-    [msg.de],
+    [msg.de, deps.escritorio ?? null],
   )
   if (!contatos.length) return false
   const agora = (deps.now ?? (() => new Date()))()
@@ -137,12 +143,21 @@ export async function tratarRespostaDeGuia(deps: RespostasDeps, msg: MensagemRec
     case 'recebi':
       return true
     case 'escritorio': {
+      if (deps.noNumeroDoEscritorio) {
+        await responder(deps, de, `Pode escrever por aqui: ${contato.escritorio} responde neste mesmo número.`)
+        if (!deps.noNumeroDoEscritorio.coexistencia) {
+          await alertar(deps, contato, `${contato.nome} quer falar com o escritório`, `${contato.nome} tocou em "Falar com o escritório" na ${assunto(guia)}.`)
+        }
+        return true
+      }
       const wa = contato.whatsapp_escritorio ? `https://wa.me/${contato.whatsapp_escritorio.replace(/\D/g, '')}` : null
       await responder(deps, de, wa ? `Fale com ${contato.escritorio} por aqui: ${wa}` : `Avisei ${contato.escritorio}; eles vão falar com você.`)
       await alertar(deps, contato, `${contato.nome} quer falar com o escritório`, `${contato.nome} tocou em "Falar com o escritório" na ${assunto(guia)}.`)
       return true
     }
     default: {
+      // Coexistência: a mensagem já está no WhatsApp Business do escritório; só fica registrada na guia.
+      if (deps.noNumeroDoEscritorio?.coexistencia) return true
       await alertar(deps, contato, `Resposta de ${contato.nome}: ${assunto(guia)}`, `${contato.nome} respondeu pelo WhatsApp sobre a ${assunto(guia)}:\n\n"${textoRecebido}"\n\nResponda ao cliente pelo seu canal de sempre.`)
       if (await marcarUmaVez(deps.db, `guias-recebido:${de}:${diaLocal(agora)}`, contato.conta)) {
         await responder(deps, de, blocos(`Recebi sua mensagem e avisei ${contato.escritorio}.`, 'Se já pagou, responda "paguei"; para receber o PDF de novo, "2ª via".'))

@@ -5,7 +5,7 @@
 //
 // POST JSON (`acao`): estado · contatos_listar · contato_salvar · contato_ativar · contatos_importar · lote_criar ·
 // lote_arquivos · lote_confirmar · ler · lote_ver · lotes_listar · guia_editar · guia_cancelar · guia_marcar_paga ·
-// disparar · acompanhar · regras_salvar. GET `?exportar=csv&mes=AAAA-MM`: o acompanhamento do mês em CSV.
+// disparar · acompanhar · regras_salvar · whatsapp_conectar · whatsapp_desconectar · whatsapp_conversas. GET `?exportar=csv&mes=AAAA-MM`: o acompanhamento do mês em CSV.
 import { randomUUID } from 'node:crypto'
 import type { Db, Queryable } from '../db.js'
 import { errorResponse, json } from '../http.js'
@@ -18,12 +18,15 @@ import { TIPOS_DE_GUIA, type LerGuiaDeps } from './leitura.js'
 import { ROTULO_DO_TIPO } from './modelos.js'
 import { atualizarLote, comPosse, lerCsvDeContatos, lerPendentes, validarContato } from './servico.js'
 import { MAX_BYTES_DO_PDF, type ArmazemDeGuias } from './storage.js'
+import { conectarWhatsApp, desconectarWhatsApp, entradaDoCadastro, estadoDoWhatsApp, type ProprioDeps } from './whatsapp-proprio.js'
 
 export type PainelGuiasDeps = {
   db: Db
   sessions: SessionVerifier
   storage: ArmazemDeGuias | null
   leitor: LerGuiaDeps
+  /** Cadastro incorporado da Meta (WhatsApp do próprio escritório); `null` = botão escondido. */
+  proprio?: ProprioDeps | null
   now?: () => Date
 }
 
@@ -108,6 +111,13 @@ export async function handlePainelGuias(request: Request, deps: PainelGuiasDeps)
         return json(200, await acompanhar(ctx, corpo))
       case 'regras_salvar':
         return json(200, await regrasSalvar(ctx, corpo))
+      case 'whatsapp_conectar':
+        return await whatsappConectar(ctx, corpo)
+      case 'whatsapp_desconectar':
+        await desconectarWhatsApp({ db: ctx.deps.db, userId: ctx.userId, conta: ctx.conta, meta: ctx.deps.proprio?.meta ?? null })
+        return json(200, await estado(ctx))
+      case 'whatsapp_conversas':
+        return json(200, await whatsappConversas(ctx))
       default:
         return errorResponse('VALIDATION_FAILED', 'ação desconhecida')
     }
@@ -174,8 +184,38 @@ async function estado(ctx: Ctx) {
       },
       upload: ctx.deps.storage !== null,
       max_arquivos: MAX_ARQUIVOS_DO_LOTE,
+      // WhatsApp do próprio escritório: desconectado, conectado (número e modelos) ou erro.
+      whatsapp: await estadoDoWhatsApp(q, ctx.conta, ctx.deps.proprio?.config ?? null),
     }
   })
+}
+
+async function whatsappConectar(ctx: Ctx, corpo: Corpo): Promise<Response> {
+  const proprio = ctx.deps.proprio
+  if (!proprio) return errorResponse('VALIDATION_FAILED', 'A conexão do WhatsApp do escritório ainda não está disponível.')
+  const entrada = entradaDoCadastro(corpo)
+  if (!entrada) throw recusar('O cadastro na Meta não terminou. Clique em "Conectar meu WhatsApp" de novo.')
+  const r = await conectarWhatsApp({ db: ctx.deps.db, userId: ctx.userId, conta: ctx.conta, proprio, agora: ctx.agora }, entrada)
+  if (!r.ok) return errorResponse('VALIDATION_FAILED', r.mensagem, { whatsapp: (await estado(ctx)).whatsapp })
+  return json(200, await estado(ctx))
+}
+
+/** Central do número do escritório: as últimas mensagens, por contato (só leitura). */
+async function whatsappConversas(ctx: Ctx) {
+  const { rows } = await tx(ctx, (q) =>
+    q.query<{ contato: string; nome: string | null; direcao: string; tipo: string; texto: string | null; arquivo: string | null; status: string | null; em: Date }>(
+      `select m.contato_e164 as contato,
+              (select c.nome from nofiscal.guia_contatos c where c.escritorio_tenant_id = m.escritorio_tenant_id
+                 and m.contato_e164 = any(c.whatsapps) order by c.ativo desc limit 1) as nome,
+              m.direcao, m.tipo, m.texto, m.arquivo, m.status, m.created_at as em
+         from nofiscal.guia_whatsapp_mensagens m
+        where m.escritorio_tenant_id = $1
+        order by m.created_at desc
+        limit 200`,
+      [ctx.conta],
+    ),
+  )
+  return { mensagens: rows.map((r) => ({ ...r, em: new Date(r.em).toISOString() })) }
 }
 
 async function regrasSalvar(ctx: Ctx, corpo: Corpo) {

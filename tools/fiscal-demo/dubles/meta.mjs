@@ -45,6 +45,58 @@ function textoDaMensagem(b) {
 }
 
 /* donoPadrao(): WhatsApp do dono mais recente no banco local (para pré-preencher "Enviar como"). */
+const WABA_DEMO = '100200300';
+const NUMERO_DEMO = '100200301';
+const modelosDemo = new Map();
+
+/** Graph API do cadastro incorporado; devolve `true` quando respondeu. */
+async function cadastroIncorporado(req, res, url, p) {
+  const v = '^/v[\\d.]+';
+  const bate = (re) => new RegExp(`${v}${re}$`).exec(p);
+  const autorizado = () => /^(Bearer|OAuth)\s+\S+/i.test(req.headers.authorization || '');
+  if (req.method === 'GET' && bate('/oauth/access_token')) {
+    if (!/^demo-/.test(url.searchParams.get('code') || '')) { json(res, 400, { error: { message: 'Invalid verification code', code: 100, error_subcode: 36007 } }); return true; }
+    json(res, 200, { access_token: `token-escritorio-${id('')}`, token_type: 'bearer' });
+    return true;
+  }
+  if (!/\/(phone_numbers|subscribed_apps|register|uploads|message_templates)$|\/upload:|^\/v[\d.]+\/\d+$/.test(p)) return false;
+  if (!autorizado()) { json(res, 401, { error: { message: 'Invalid OAuth access token', code: 190 } }); return true; }
+  let m;
+  if (req.method === 'GET' && (m = bate('/(\\d+)/phone_numbers'))) {
+    json(res, 200, { data: [{ id: NUMERO_DEMO, display_phone_number: '+55 11 3000-0000', verified_name: 'Contabilidade Demo', quality_rating: 'GREEN' }] });
+    return true;
+  }
+  if (req.method === 'GET' && (m = bate('/(\\d+)'))) {
+    json(res, 200, { id: m[1], display_phone_number: '+55 11 3000-0000', verified_name: 'Contabilidade Demo', is_on_biz_app: false, platform_type: 'CLOUD_API' });
+    return true;
+  }
+  if ((req.method === 'POST' || req.method === 'DELETE') && bate('/(\\d+)/subscribed_apps')) { json(res, 200, { success: true }); return true; }
+  if (req.method === 'POST' && bate('/(\\d+)/register')) {
+    const b = (await lerJson(req)) || {};
+    if (!/^\d{6}$/.test(String(b.pin || ''))) { json(res, 400, { error: { message: 'PIN inválido', code: 100 } }); return true; }
+    json(res, 200, { success: true });
+    return true;
+  }
+  if (req.method === 'POST' && bate('/(\\d+)/uploads')) { json(res, 200, { id: `upload:${id('')}` }); return true; }
+  if (req.method === 'POST' && bate('/upload:[^/]+')) { await lerCorpo(req); json(res, 200, { h: `handle-${id('')}` }); return true; }
+  if ((m = bate('/(\\d+)/message_templates'))) {
+    const lista = modelosDemo.get(m[1]) || [];
+    if (req.method === 'POST') {
+      const b = (await lerJson(req)) || {};
+      if (lista.some((x) => x.name === b.name)) { json(res, 400, { error: { message: 'already exists', code: 100, error_subcode: 2388023 } }); return true; }
+      const novo = { id: id(''), name: b.name, language: b.language, status: 'APPROVED', category: b.category };
+      modelosDemo.set(m[1], [...lista, novo]);
+      json(res, 200, { id: novo.id, status: novo.status, category: novo.category });
+      return true;
+    }
+    json(res, 200, { data: lista });
+    return true;
+  }
+  return false;
+}
+
+export { WABA_DEMO, NUMERO_DEMO };
+
 export async function iniciarMeta({ porta = 3004, webhookUrl, segredo, phoneNumberId, numeroAgente, donoPadrao = async () => '' } = {}) {
   const conversas = new Map();   // número do dono (dígitos) → [{de:'agente'|'dono', texto, em}]
   const midias = new Map();
@@ -83,6 +135,11 @@ export async function iniciarMeta({ porta = 3004, webhookUrl, segredo, phoneNumb
       json(res, 200, { messaging_product: 'whatsapp', contacts: [{ input: b.to, wa_id: digitos(b.to) }], messages: [{ id: id('wamid.') }] });
       return;
     }
+    // Cadastro incorporado (WhatsApp do próprio escritório, módulo Guias): troca do code, número, assinatura do app,
+    // registro, upload do exemplo e modelos. O popup da Meta não tem dublê: na demo, chame `whatsapp_conectar` com
+    // code `demo-…`, waba_id `100200300` e phone_number_id `100200301`. Os modelos já nascem aprovados.
+    const cadastro = await cadastroIncorporado(req, res, url, p);
+    if (cadastro) return;
     if (req.method === 'GET' && p === '/api/midias') {
       json(res, 200, Object.fromEntries(midias));
       return;

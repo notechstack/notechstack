@@ -12,6 +12,13 @@ import { gravarEntrada, gravarMarca, type MarcaDeEnvio, type StatusDoEnvio } fro
 import { processarMensagem, type ConversaDeps, type MensagemRecebida } from './conversa.js'
 import { comNonoDigito } from './normalizacao.js'
 import { marcarEnviosDeGuia } from '../guias/marcas.js'
+import {
+  aplicarEventosDaConta,
+  escritoriosDosNumeros,
+  eventosDaConta,
+  tratarNoNumeroDoEscritorio,
+  type NoNumeroDoEscritorioDeps,
+} from '../guias/whatsapp-proprio.js'
 
 export type WebhookDeps = {
   verifyToken: string | undefined
@@ -23,7 +30,14 @@ export type WebhookDeps = {
   conversa: () => ConversaDeps
   /** Banco da central de conversas para as marcas de envio (`statuses[]`) que chegam sem mensagem. */
   central?: () => Queryable
+  /** Números de escritório conectados pelo cadastro incorporado (módulo Guias): as notificações deles vão para a
+   * central e as respostas de guia daquele escritório, nunca para a conversa do agente. Montado só quando chega
+   * notificação de outro número, ou de modelo/conta. */
+  escritorios?: () => NoNumeroDoEscritorioDeps
 }
+
+/** Filtro por número: um id (só ele; o resto é logado como "outro número da conta") ou uma função. */
+type FiltroDoNumero = string | ((phoneNumberId: string | null) => boolean)
 
 function iguais(a: string, b: string): boolean {
   const x = Buffer.from(a, 'utf8')
@@ -53,7 +67,7 @@ const lista = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 const textoOuNulo = (v: unknown) => (typeof v === 'string' ? v : null)
 
 /** Os `value` de `entry[].changes[]`; com `phoneNumberId`, só os do número do robô (`value.metadata.phone_number_id`). */
-function valoresDoNumero(corpo: unknown, campo: 'messages' | 'statuses', phoneNumberId?: string): unknown[][] {
+function valoresDoNumero(corpo: unknown, campo: 'messages' | 'statuses', filtro?: FiltroDoNumero): unknown[][] {
   const raiz = obj(corpo)
   if (!raiz || raiz.object !== 'whatsapp_business_account') return []
   const valores: unknown[][] = []
@@ -62,7 +76,9 @@ function valoresDoNumero(corpo: unknown, campo: 'messages' | 'statuses', phoneNu
       const valor = obj(obj(mudanca)?.value)
       const brutas = lista(valor?.[campo])
       if (!brutas.length) continue
-      if (phoneNumberId && textoOuNulo(obj(valor?.metadata)?.phone_number_id) !== phoneNumberId) {
+      const numero = textoOuNulo(obj(valor?.metadata)?.phone_number_id)
+      if (typeof filtro === 'function' && !filtro(numero)) continue
+      if (typeof filtro === 'string' && filtro && numero !== filtro) {
         if (campo === 'messages') logEvent('agente.mensagem_ignorada', { motivo: 'outro número da conta', quantidade: brutas.length })
         continue
       }
@@ -73,7 +89,7 @@ function valoresDoNumero(corpo: unknown, campo: 'messages' | 'statuses', phoneNu
 }
 
 /** `entry[].changes[].value.messages[]` → mensagens para a conversa; com `phoneNumberId`, só as do número do robô. */
-export function mensagensDaNotificacao(corpo: unknown, phoneNumberId?: string): MensagemRecebida[] {
+export function mensagensDaNotificacao(corpo: unknown, phoneNumberId?: FiltroDoNumero): MensagemRecebida[] {
   const mensagens: MensagemRecebida[] = []
   for (const brutas of valoresDoNumero(corpo, 'messages', phoneNumberId)) {
     for (const bruta of brutas) {
@@ -105,10 +121,24 @@ export function mensagensDaNotificacao(corpo: unknown, phoneNumberId?: string): 
   return mensagens
 }
 
+/** Os `metadata.phone_number_id` distintos da notificação. */
+export function numerosDaNotificacao(corpo: unknown): string[] {
+  const raiz = obj(corpo)
+  if (!raiz || raiz.object !== 'whatsapp_business_account') return []
+  const numeros = new Set<string>()
+  for (const entrada of lista(raiz.entry)) {
+    for (const mudanca of lista(obj(entrada)?.changes)) {
+      const n = textoOuNulo(obj(obj(obj(mudanca)?.value)?.metadata)?.phone_number_id)
+      if (n) numeros.add(n)
+    }
+  }
+  return [...numeros]
+}
+
 const STATUS_DA_META: Record<string, StatusDoEnvio> = { sent: 'enviada', delivered: 'entregue', read: 'lida', failed: 'falhou' }
 
 /** `statuses[]` → marcas de envio (`sent`, `delivered`, `read`, `failed` com `errors[]`); as outras são ignoradas. */
-export function marcasDaNotificacao(corpo: unknown, phoneNumberId?: string): MarcaDeEnvio[] {
+export function marcasDaNotificacao(corpo: unknown, phoneNumberId?: FiltroDoNumero): MarcaDeEnvio[] {
   const marcas: MarcaDeEnvio[] = []
   for (const brutas of valoresDoNumero(corpo, 'statuses', phoneNumberId)) {
     for (const bruta of brutas) {
@@ -147,8 +177,31 @@ export async function handleWhatsAppWebhook(request: Request, deps: WebhookDeps)
   } catch {
     return errorResponse('INVALID_JSON', 'corpo não é JSON')
   }
-  const mensagens = mensagensDaNotificacao(notificacao, deps.phoneNumberId)
-  const marcas = marcasDaNotificacao(notificacao, deps.phoneNumberId)
+  // Números de escritório (cadastro incorporado): separados antes de tudo; o resto segue o caminho de sempre.
+  const outros = numerosDaNotificacao(notificacao).filter((n) => n !== deps.phoneNumberId)
+  const contaEventos = eventosDaConta(notificacao)
+  const temEventos = contaEventos.modelos.length > 0 || contaEventos.removidos.length > 0
+  let filtroDoAgente: FiltroDoNumero | undefined = deps.phoneNumberId
+  if (deps.escritorios && (outros.length || temEventos)) {
+    try {
+      const esc = deps.escritorios()
+      if (temEventos) await aplicarEventosDaConta(esc.db, contaEventos)
+      const doEscritorio = outros.length ? await escritoriosDosNumeros(esc.db, outros) : new Map()
+      for (const [numero, alvo] of doEscritorio) {
+        const filtro = (n: string | null) => n === numero
+        await tratarNoNumeroDoEscritorio(esc, alvo, mensagensDaNotificacao(notificacao, filtro), marcasDaNotificacao(notificacao, filtro))
+      }
+      // Sem o número do agente configurado, o agente fica com tudo menos os números de escritório.
+      if (!deps.phoneNumberId && doEscritorio.size) filtroDoAgente = (n) => !n || !doEscritorio.has(n)
+    } catch (error) {
+      // Falha aqui devolve 500: a Meta reentrega, e a central do escritório deduplica pelo wamid.
+      logEvent('guias.webhook_escritorio_falhou', { error_name: error instanceof Error ? error.name : 'unknown' })
+      return errorResponse('INTERNAL', 'erro interno')
+    }
+  }
+
+  const mensagens = mensagensDaNotificacao(notificacao, filtroDoAgente)
+  const marcas = marcasDaNotificacao(notificacao, filtroDoAgente)
   if (!mensagens.length && !marcas.length) return json(200, { ok: true })
 
   // A central de conversas nunca segura a conversa: o que não grava fica só no log.

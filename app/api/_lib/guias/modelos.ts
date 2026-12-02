@@ -1,6 +1,7 @@
 // Modelos de mensagem do módulo Guias (critério 13): utilidade, pt_BR, conta `nó.fiscal`. Este arquivo é a fonte
 // única: o envio usa os nomes e a ordem dos parâmetros daqui, e `modeloParaMeta()` gera o corpo para criar cada
-// modelo no WhatsApp Manager / Graph API (`POST /{waba-id}/message_templates`) — quem cria é o Lucca, não o código.
+// modelo no WhatsApp Manager / Graph API (`POST /{waba-id}/message_templates`). No número do nó.fiscal quem cria é o
+// Lucca; no número do próprio escritório (whatsapp-proprio.ts), o código submete no WABA dele depois da conexão.
 // Regras da Meta seguidas: sem oferta (senão vira marketing), variável nunca no começo nem no fim do corpo, rodapé
 // com "Responda SAIR para não receber mais." e o nome do escritório no texto ({{1}}).
 import type { ExtrasDoModelo } from '../agente/canais.js'
@@ -66,7 +67,7 @@ const EXEMPLOS: Record<string, string> = {
   valor: '1.234,56', vencimento: '20/12/2026', linha: '85890000012 3 34560328262 4 07202632412 3 45678901234 5', quando: 'amanhã', mes: 'novembro/2026',
 }
 
-/** Corpo para `POST /{waba-id}/message_templates` (o Lucca cria; o código nunca chama). */
+/** Corpo para `POST /{waba-id}/message_templates` (número do nó.fiscal: o Lucca cria; número do escritório: whatsapp-proprio.ts submete). */
 export function modeloParaMeta(m: ModeloDeGuia, exemploDoDocumento = '<handle do PDF de exemplo>'): Record<string, unknown> {
   const componentes: Record<string, unknown>[] = []
   if (m.cabecalhoDocumento) componentes.push({ type: 'HEADER', format: 'DOCUMENT', example: { header_handle: [exemploDoDocumento] } })

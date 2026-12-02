@@ -437,6 +437,7 @@
     $('fa-guias-assinatura').value = r.assinatura || '';
     $('fa-guias-email-alerta').value = r.email_alerta || '';
     $('fa-guias-whatsapp-escritorio').value = r.whatsapp_escritorio || '';
+    desenharWhatsApp();
   }
   function salvarAjustes(ev) {
     ev.preventDefault();
@@ -456,6 +457,158 @@
       nf.aviso($('fa-guias-ajustes-aviso'), 'Ajustes salvos.', 'ok');
     });
   }
+
+  /* ---------- WhatsApp do escritório (cadastro incorporado da Meta) ----------
+     Estados: desconectado (botão), conectando (popup da Meta e conexão no servidor), conectado (número, modelos,
+     Desconectar) e erro. O SDK do Facebook só carrega quando o botão vai aparecer; FB.login roda direto no clique
+     (senão o navegador bloqueia o popup). O `code` vem no callback do FB.login; WABA e número, no evento `message`
+     WA_EMBEDDED_SIGNUP da Meta. */
+  var MODELO_ROTULO = { guia_nova: 'Guia nova', guia_lembrete: 'Lembrete', honorario_aviso: 'Honorários' };
+  var MODELO_SITUACAO = {
+    enviando: ['Enviando', ''], pendente: ['Em análise na Meta', ''], aprovado: ['Aprovado', 'ok'], rejeitado: ['Recusado', 'erro'],
+    pausado: ['Pausado', 'erro'], desativado: ['Desativado', 'erro'], erro: ['Falhou, tentando de novo', 'erro']
+  };
+  function carregarSdk(w) {
+    if (window.FB) return Promise.resolve();
+    if (st.sdk) return st.sdk;
+    st.sdk = new Promise(function (ok, falha) {
+      window.fbAsyncInit = function () {
+        window.FB.init({ appId: w.app_id, autoLogAppEvents: true, xfbml: false, version: w.versao_sdk });
+        ok();
+      };
+      var s = document.createElement('script');
+      s.src = 'https://connect.facebook.net/pt_BR/sdk.js';
+      s.async = true; s.defer = true; s.crossOrigin = 'anonymous';
+      s.onerror = function () { st.sdk = null; falha(new Error('SDK')); };
+      document.head.appendChild(s);
+    });
+    return st.sdk;
+  }
+  function desenharWhatsApp(modo) {
+    var w = st.estado && st.estado.whatsapp, el = $('fa-guias-wa'), corpo = $('fa-guias-wa-corpo');
+    if (!w || (!w.disponivel && w.status !== 'conectado')) { el.hidden = true; return; }
+    el.hidden = false;
+    modo = modo || w.status;
+    var html;
+    if (modo === 'conectando') {
+      html = '<p class="nf-texto">' + pill(['Conectando', '']) + ' Conclua o cadastro na janela da Meta: entre no Facebook, aceite as permissões e escolha o número do escritório.</p>';
+    } else if (modo === 'conectado') {
+      var modelos = (w.modelos || []).map(function (m) {
+        return '<li>' + nf.esc(MODELO_ROTULO[m.nome] || m.nome) + ': ' + pill(MODELO_SITUACAO[m.status] || [m.status, '']) + (m.motivo ? ' <small>' + nf.esc(m.motivo) + '</small>' : '') + '</li>';
+      }).join('');
+      html = '<p class="nf-texto">' + pill(['Conectado', 'ok']) + ' <strong>' + nf.esc(w.numero || '') + '</strong>' + (w.nome ? ' · ' + nf.esc(w.nome) : '') +
+        (w.coexistencia ? ' · segue no app WhatsApp Business do celular' : '') + '</p>' +
+        '<p class="nf-texto">' + (w.em_uso
+          ? 'As guias e os lembretes saem por este número. As respostas dos clientes chegam aqui e no número.'
+          : 'As guias continuam saindo pelo número do nó.fiscal até a Meta aprovar os três modelos de mensagem abaixo (costuma levar de minutos a algumas horas).') + '</p>' +
+        (modelos ? '<ul class="nf-lista">' + modelos + '</ul>' : '<p class="nf-texto">Enviando os modelos de mensagem para a Meta…</p>') +
+        '<div class="nf-acoes"><button type="button" class="fi-btn fi-btn--borda nf-btn-mini" id="fa-guias-wa-conversas-btn">Ver conversas neste número</button>' +
+        '<button type="button" class="fi-btn fi-btn--borda nf-btn-mini" id="fa-guias-wa-atualizar">Atualizar</button>' +
+        '<button type="button" class="fi-link-btn" id="fa-guias-wa-desconectar">Desconectar</button></div>';
+    } else {
+      html = (modo === 'erro' && w.erro ? '<p class="nf-texto">' + pill(['Não conectou', 'erro']) + ' ' + nf.esc(w.erro) + '</p>' : '') +
+        '<p class="nf-texto">Hoje as guias saem pelo número do nó.fiscal. Conecte o número do escritório e elas passam a sair dele, com o nome do escritório. ' +
+        'Se o número já está no app WhatsApp Business do celular, ele continua funcionando lá.</p>' +
+        '<div class="nf-acoes"><button type="button" class="fi-btn fi-btn--tinta" id="fa-guias-wa-conectar" disabled>Conectar meu WhatsApp</button></div>';
+    }
+    corpo.innerHTML = html;
+    var botao = $('fa-guias-wa-conectar');
+    if (botao && w.disponivel) {
+      carregarSdk(w).then(function () { botao.disabled = false; }, function () {
+        nf.aviso($('fa-guias-wa-aviso'), 'Não deu para carregar o cadastro da Meta. Desative bloqueadores de anúncio para este site e recarregue a página.', 'erro');
+      });
+    }
+  }
+  function conectarWhatsApp() {
+    var w = st.estado.whatsapp;
+    if (!window.FB) return;
+    $('fa-guias-wa-aviso').hidden = true;
+    st.cadastro = { evento: null, dados: null, erro: null };
+    var extras = w.versao_cadastro === 'v4'
+      ? { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' }
+      : { setup: {}, version: 'v5' };
+    desenharWhatsApp('conectando');
+    window.FB.login(function (resp) {
+      var code = resp && resp.authResponse && resp.authResponse.code;
+      if (!code) {
+        desenharWhatsApp();
+        nf.aviso($('fa-guias-wa-aviso'), nf.esc(st.cadastro.erro || 'A conexão foi cancelada antes do fim. Clique em "Conectar meu WhatsApp" para tentar de novo.'), st.cadastro.erro ? 'erro' : 'info');
+        return;
+      }
+      // O evento da Meta costuma chegar antes do callback; se não, espera um pouco por ele.
+      var tentativas = 0;
+      (function enviar() {
+        if (!st.cadastro.dados && tentativas++ < 10) { setTimeout(enviar, 300); return; }
+        nf.app(ROTA, { acao: 'whatsapp_conectar', code: code, evento: st.cadastro.evento, dados: st.cadastro.dados || {} }).then(function (r) {
+          if (r.status === 401) return;
+          if (r.dados && (r.dados.whatsapp || r.dados.ligado)) {
+            if (r.ok) st.estado = r.dados; else st.estado.whatsapp = r.dados.whatsapp;
+          }
+          desenharWhatsApp();
+          if (!r.ok) nf.aviso($('fa-guias-wa-aviso'), nf.esc(erroDe(r)), 'erro');
+          else nf.aviso($('fa-guias-wa-aviso'), 'WhatsApp conectado. Assim que a Meta aprovar os modelos, as guias saem por este número.', 'ok');
+        });
+      })();
+    }, { config_id: w.config_id, response_type: 'code', override_default_response_type: true, extras: extras });
+  }
+  window.addEventListener('message', function (ev) {
+    var host;
+    try { host = new URL(ev.origin).hostname; } catch (e) { return; }
+    if (host !== 'facebook.com' && !/\.facebook\.com$/.test(host)) return;
+    var d;
+    try { d = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data; } catch (e) { return; }
+    if (!d || d.type !== 'WA_EMBEDDED_SIGNUP' || !st.cadastro) return;
+    st.cadastro.evento = d.event || null;
+    if (d.event === 'CANCEL') st.cadastro.erro = null;
+    else if (d.event === 'ERROR') st.cadastro.erro = 'A Meta não concluiu o cadastro' + (d.data && d.data.error_message ? ': ' + d.data.error_message : '.');
+    else st.cadastro.dados = d.data || {};
+  });
+  function atualizarWhatsApp(botao) {
+    nf.ocupado(botao, true, '…');
+    nf.app(ROTA, { acao: 'estado' }).then(function (r) {
+      nf.ocupado(botao, false);
+      if (r.ok) { st.estado = r.dados; desenharWhatsApp(); }
+    });
+  }
+  function desconectarWhatsApp(botao) {
+    if (!window.confirm('Desconectar o WhatsApp do escritório? As próximas guias voltam a sair pelo número do nó.fiscal.')) return;
+    nf.ocupado(botao, true, 'Desconectando…');
+    nf.app(ROTA, { acao: 'whatsapp_desconectar' }).then(function (r) {
+      nf.ocupado(botao, false);
+      if (!r.ok) { if (r.status !== 401) nf.aviso($('fa-guias-wa-aviso'), nf.esc(erroDe(r)), 'erro'); return; }
+      st.estado = r.dados;
+      $('fa-guias-wa-conversas').hidden = true;
+      desenharWhatsApp();
+      nf.aviso($('fa-guias-wa-aviso'), 'WhatsApp desconectado. As guias voltam a sair pelo número do nó.fiscal.', 'ok');
+    });
+  }
+  function verConversas(botao) {
+    var caixa = $('fa-guias-wa-conversas');
+    if (!caixa.hidden) { caixa.hidden = true; return; }
+    nf.ocupado(botao, true, '…');
+    nf.app(ROTA, { acao: 'whatsapp_conversas' }).then(function (r) {
+      nf.ocupado(botao, false);
+      if (!r.ok) { if (r.status !== 401) nf.aviso($('fa-guias-wa-aviso'), nf.esc(erroDe(r)), 'erro'); return; }
+      var ms = r.dados.mensagens || [];
+      caixa.innerHTML = !ms.length ? '<p class="nf-texto">Nenhuma mensagem neste número ainda (guardamos 90 dias).</p>' :
+        '<div class="nf-tabela-rolagem" tabindex="0"><table class="nf-tabela"><thead><tr><th>Quando</th><th>Cliente</th><th>Sentido</th><th>Mensagem</th></tr></thead><tbody>' +
+        ms.map(function (m) {
+          var quando = new Date(m.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+          var texto = m.texto || (m.arquivo ? '[' + m.arquivo + ']' : '[' + m.tipo + ']');
+          return '<tr><td>' + nf.esc(quando) + '</td><td>' + nf.esc(m.nome || m.contato) + '</td><td>' + (m.direcao === 'entrada' ? 'Recebida' : 'Enviada' + (m.status ? ' · ' + nf.esc(CANAL[m.status] || m.status) : '')) +
+            '</td><td>' + nf.esc(texto) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+      caixa.hidden = false;
+    });
+  }
+  $('fa-guias-wa').addEventListener('click', function (ev) {
+    var t = ev.target.closest && ev.target.closest('button');
+    if (!t) return;
+    if (t.id === 'fa-guias-wa-conectar') conectarWhatsApp();
+    else if (t.id === 'fa-guias-wa-desconectar') desconectarWhatsApp(t);
+    else if (t.id === 'fa-guias-wa-atualizar') atualizarWhatsApp(t);
+    else if (t.id === 'fa-guias-wa-conversas-btn') verConversas(t);
+  });
 
   /* ---------- ligações ---------- */
   document.querySelector('.nf-guias-telas').addEventListener('click', function (ev) {
