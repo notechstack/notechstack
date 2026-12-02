@@ -944,8 +944,11 @@ describe('conversa no WhatsApp', () => {
 
     // As três saem autorizadas e chegam ao dono com o PDF.
     expect((await notasDoAgente(admin.db, s.tenant.id)).map((n) => n.status)).toEqual(['issued', 'issued', 'issued'])
-    const entregues = c.canais.whatsapps.filter((m) => m.para === s.ownerPhone && m.anexo)
+    const entregues = c.canais.whatsapps.filter((m) => m.para === s.ownerPhone && m.anexo?.tipo === 'application/pdf')
     expect(entregues.map((m) => m.texto).sort()).toEqual(['NFS-e nº 1 autorizada', 'NFS-e nº 2 autorizada', 'NFS-e nº 3 autorizada'])
+    // E o XML de cada uma logo depois (Robson, 02/12/2026).
+    const xmls = c.canais.whatsapps.filter((m) => m.para === s.ownerPhone && m.anexo?.nome.endsWith('.xml'))
+    expect(xmls.map((m) => m.texto).sort()).toEqual(['XML da NFS-e nº 1', 'XML da NFS-e nº 2', 'XML da NFS-e nº 3'])
     expect(c.respostasPara(s.ownerPhone).some((t) => t.includes('DPS_INVALID'))).toBe(false)
   })
 
@@ -959,10 +962,10 @@ describe('conversa no WhatsApp', () => {
     let [pedido] = await pedidosDo(admin.db, s.tenant.id)
     expect(pedido).toMatchObject({ message_count: 6, ai_input_tokens: 120, ai_output_tokens: 30 })
 
-    // A entrega da nota no WhatsApp também conta.
+    // A entrega da nota no WhatsApp também conta: o PDF e o XML.
     await rodarWorker(servico.db, { sefin: createSefinClient({ transport: fakeSefin().transport }), tenantId: s.tenant.id, canais: c.canais, now: c.agora })
     ;[pedido] = await pedidosDo(admin.db, s.tenant.id)
-    expect(pedido).toMatchObject({ message_count: 7, ai_input_tokens: 120, ai_output_tokens: 30 })
+    expect(pedido).toMatchObject({ message_count: 8, ai_input_tokens: 120, ai_output_tokens: 30 })
 
     // Tomador novo: cada resposta da pessoa e do agente soma; a IA é chamada uma vez.
     const d = conversa({ 'nota pra Clínica Nova, 150 reais': { tomador: 'Clínica Nova', valor: '150.00', intencao: 'emitir' } }, {}, { entrada: 200, saida: 40 })

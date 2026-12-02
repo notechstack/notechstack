@@ -209,24 +209,41 @@ async function pedidoDaNota(db: Queryable, invoiceId: string, kind: 'emitir' | '
   return rows[0] ?? null
 }
 
-/** Manda ao dono e a quem pediu (se for outro número), registra cada tentativa e soma as mensagens ao pedido (C39). */
+/**
+ * XML da NFS-e para o WhatsApp (Robson, Bragantina, 02/12/2026: "os clientes perdem a nota"; antes só ia o PDF). A
+ * Cloud API não aceita `application/xml` como documento (só texto, PDF e Office): o arquivo sobe como `text/plain`, com
+ * o nome `nfse-<número>.xml`, e chega como .xml.
+ */
+export function xmlParaWhatsApp(numero: string, xml: string): { anexo: AnexoEmail; legenda: string } {
+  return { anexo: { nome: `nfse-${numero}.xml`, tipo: 'text/plain', conteudo: Buffer.from(xml, 'utf8') }, legenda: `XML da NFS-e nº ${numero}` }
+}
+
+/**
+ * Manda ao dono e a quem pediu (se for outro número), registra cada tentativa e soma as mensagens ao pedido (C39).
+ * `depois`: documentos que seguem a mensagem (o XML da nota); a entrega registrada é a da mensagem principal.
+ */
 async function avisarNoWhatsApp(
   canais: Canais,
   db: Queryable,
   nota: NotaDoAgente,
   pedido: PedidoDaNota | null,
-  mensagem: { texto: string; anexo?: AnexoEmail | null },
+  mensagem: { texto: string; anexo?: AnexoEmail | null; depois?: { anexo: AnexoEmail; legenda: string }[] },
 ): Promise<void> {
   const numeros = [nota.dono_phone, pedido?.phone].filter((n, i, todos): n is string => Boolean(n) && todos.indexOf(n) === i)
   const { whatsapp } = canais.brutos
+  const depois = mensagem.depois ?? []
   for (const para of numeros) {
     const anexo = mensagem.anexo
     const enviado = await saiuComRetentativa('whatsapp', () =>
       anexo ? whatsapp.enviarDocumento(para, anexo, mensagem.texto) : whatsapp.enviarTexto(para, mensagem.texto),
     )
     await registrarEntrega(db, { invoiceId: nota.id, canal: 'whatsapp', papel: 'dono', destino: para, enviado })
+    for (const doc of depois) {
+      const xmlEnviado = await saiuComRetentativa('whatsapp', () => whatsapp.enviarDocumento(para, doc.anexo, doc.legenda))
+      if (!xmlEnviado) logEvent('agente.xml_whatsapp_falhou', { invoice_id: nota.id })
+    }
   }
-  if (pedido) await contarMensagens(db, pedido.id, numeros.length)
+  if (pedido) await contarMensagens(db, pedido.id, numeros.length * (1 + depois.length))
 }
 
 async function pdfDaNota(nota: NotaDoAgente, numero: string): Promise<AnexoEmail | null> {
@@ -289,7 +306,14 @@ export async function entregarTransicao(deps: EntregasDeps, invoiceId: string, s
     // Lote por planilha: nenhum WhatsApp por nota; o retorno agregado sai quando o lote fecha (lote-retorno.ts).
     // Nota de outra empresa do escritório (pedido por mensagem ou painel): a legenda diz de qual empresa é.
     // Nota da API: o parceiro recebe pelo webhook; nada no WhatsApp.
-    if (!nota.do_lote && !semWhatsAppPorNota(nota)) await avisarNoWhatsApp(canais, deps.db, nota, pedido, { texto: `${titulo}${daEmpresa(nota)}`, anexo: pdf })
+    // O XML segue o PDF (Robson, 02/12/2026).
+    if (!nota.do_lote && !semWhatsAppPorNota(nota)) {
+      await avisarNoWhatsApp(canais, deps.db, nota, pedido, {
+        texto: `${titulo}${daEmpresa(nota)}`,
+        anexo: pdf,
+        depois: nota.xml_nfse ? [xmlParaWhatsApp(numero, nota.xml_nfse)] : [],
+      })
+    }
 
     const anexos: AnexoEmail[] = []
     if (pdf) anexos.push(pdf)
