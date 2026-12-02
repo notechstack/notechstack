@@ -2,7 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { log } from "../_shared/logger.ts";
 import { LISTA_MUNICIPIOS } from "../_shared/fiscal/municipios.ts";
 import { corsFiscal } from "./cors.ts";
-import { type EscritorioBanco, type EstadoBanco, processarConta } from "./core.ts";
+import { type EscritorioBanco, type EstadoBanco, type NfeDaConta, processarConta } from "./core.ts";
 
 // Só nomes; os valores ficam com Lucca. Os do Pagar.me são os mesmos do checkout.
 const NOMES_ENV = [
@@ -90,6 +90,10 @@ Deno.serve(async (request) => {
         return g && g.pagarme_subscription_id && !["cancelada", "cancelamento_pedido"].includes(g.pagarme_status || "") ? g.pagarme_subscription_id : null;
       },
       escritorio: async (userId) => (await rpc("fiscal_escritorio_estado", { p_user_id: userId })) as EscritorioBanco | null,
+      nfe: async (tenantId) => (await rpc("fiscal_conta_nfe", { p_tenant_id: tenantId })) as NfeDaConta | null,
+      validarCupomNfe: async (tenantId, codigo) =>
+        (await rpc("fiscal_validar_cupom", { p_tenant_id: tenantId, p_codigo: codigo, p_plano: "nfe" })) as Record<string, unknown> | null,
+      registrarNfe: async (tenantId, cupom) => await rpc("fiscal_conta_registrar_nfe", { p_tenant_id: tenantId, p_cupom: cupom }),
       empresaAdicionar: async (userId, a) =>
         await rpc("fiscal_empresa_adicionar", {
           p_user_id: userId,

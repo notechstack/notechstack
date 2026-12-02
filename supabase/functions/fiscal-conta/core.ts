@@ -39,6 +39,8 @@ export const ACOES = [
   "configurar",
   "trocar_cartao",
   "trocar_plano",
+  // Escritório: põe o segundo tipo de nota (NF-e) na mensalidade (20261204090000, Lucca em 01/12/2026).
+  "adicionar_nfe",
   "cancelar",
   "apagar_conta",
   // Conta Escritório (.design/agente-fiscal-escritorio.md, "Painel do escritório").
@@ -106,6 +108,9 @@ export type EstadoBanco = {
 
 type RespostaBanco = { ok: boolean; erro?: string; campo?: string; limite?: number; ativas?: number };
 
+/** O que public.fiscal_conta_nfe devolve. */
+export type NfeDaConta = { emite: boolean; na_mensalidade: boolean };
+
 /** O que public.fiscal_escritorio_estado devolve (null fora do plano Escritório). */
 export type EscritorioBanco = {
   escritorio_tenant_id: string;
@@ -172,6 +177,12 @@ export type Deps = {
   apagarConta: (userId: string) => Promise<RespostaBanco>;
   /** Módulo Guias (20261119190000): id da assinatura "nó.fiscal Guias" ativa da conta, para o cartão novo valer nela também. */
   assinaturaGuias?: (tenantId: string) => Promise<string | null>;
+  /** public.fiscal_conta_nfe: a conta emite NF-e e se a mensalidade já a cobra. */
+  nfe?: (tenantId: string) => Promise<NfeDaConta | null>;
+  /** public.fiscal_validar_cupom com o produto 'nfe' (só lê; o uso é registrado em registrarNfe). */
+  validarCupomNfe?: (tenantId: string, codigo: string) => Promise<Record<string, unknown> | null>;
+  /** public.fiscal_conta_registrar_nfe: depois do Pagar.me, liga a NF-e, marca a assinatura e registra o cupom. */
+  registrarNfe?: (tenantId: string, cupom: string | null) => Promise<RespostaBanco>;
   /** Códigos da lista nacional (`codigos-servico.json`), ou null quando a lista não está à mão. */
   codigosServico?: () => Promise<Set<string> | null>;
   agora?: () => Date;
@@ -465,6 +476,9 @@ export async function processarConta(metodo: string, body: unknown, deps: Deps):
       log("info", "fiscal_conta_plano_trocado", { tenant_id: estado.tenant_id, plano, cortesia: true });
       return await estadoAtual(userId, deps);
     }
+    if (acao === "adicionar_nfe") {
+      return erro(409, "NFE_COM_A_NO", "Sua assinatura é cortesia. Para incluir a NF-e, fale com a gente pelo WhatsApp.");
+    }
     const cancelada = await deps.agendarCancelamento(userId, null);
     if (cancelada.status !== "agendado") return erro(409, "SEM_ASSINATURA", "Esta empresa não tem assinatura ativa.");
     log("info", "fiscal_conta_cortesia_cancelada", { tenant_id: estado.tenant_id });
@@ -605,6 +619,8 @@ export async function processarConta(metodo: string, body: unknown, deps: Deps):
     return await estadoAtual(userId, deps);
   }
 
+  if (acao === "adicionar_nfe") return await adicionarNfe(userId, estado, sub, b, chamar, deps, log);
+
   // cancelar
   if (sub.cancelamento_agendado_para) {
     return {
@@ -663,7 +679,154 @@ async function publicar(userId: string, e: EstadoBanco, deps: Deps): Promise<Res
     const escritorio = await deps.escritorio(userId);
     if (escritorio) body.escritorio = escritorio;
   }
+  if (planoDeEscritorio(e.plano) && deps.nfe) {
+    const nfe = await deps.nfe(e.tenant_id).catch(() => null);
+    if (nfe) body.nfe = { ...nfe, preco_centavos: precoDaNfe(e.plano) };
+  }
   return { http: 200, body };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Adicionar NF-e à mensalidade (Escritório, mensal).
+
+/** O que a NF-e soma à mensalidade da faixa, em centavos (R$ 197). */
+export function precoDaNfe(plano: string): number | null {
+  if (!planoDeEscritorio(plano)) return null;
+  const p = plano as PlanoDaConta;
+  return centavosDoCiclo(p, "mensal", true) - centavosDoCiclo(p, "mensal");
+}
+
+const MSG_NFE_CUPOM: Record<string, string> = {
+  CUPOM_INVALIDO: "Cupom não encontrado. Confira o código.",
+  CUPOM_VENCIDO: "Este cupom venceu.",
+  CUPOM_ESGOTADO: "Este cupom já atingiu o limite de usos.",
+  CUPOM_PLANO: "Este cupom não vale para a NF-e.",
+  CUPOM_JA_USADO: "Sua empresa já usou este cupom.",
+};
+
+type Chamar = (evento: string, metodo: string, caminho: string, corpo?: unknown) =>
+  Promise<{ ok: boolean; status: number; json: unknown } | null>;
+
+async function adicionarNfe(
+  userId: string,
+  estado: EstadoBanco,
+  sub: NonNullable<EstadoBanco["assinatura"]>,
+  b: Record<string, unknown>,
+  chamar: Chamar,
+  deps: Deps,
+  log: (nivel: Nivel, evento: string, dados?: Record<string, unknown>) => void,
+): Promise<Resultado> {
+  if (!planoDeEscritorio(estado.plano)) {
+    return erro(409, "NFE_SO_ESCRITORIO", "A NF-e é dos planos Escritório.");
+  }
+  if (!deps.registrarNfe) {
+    log("error", "fiscal_conta_nfe_sem_banco", { tenant_id: estado.tenant_id });
+    return erro(500, "CONFIG_AUSENTE", "Não conseguimos incluir a NF-e agora. Tente mais tarde.");
+  }
+  if (b.confirmar !== true) {
+    return erro(400, "CONFIRMACAO_INVALIDA", "Confirme a inclusão da NF-e na mensalidade.");
+  }
+  if (sub.cancelamento_agendado_para) {
+    return erro(409, "CANCELAMENTO_AGENDADO", "A assinatura já tem cancelamento agendado. A NF-e não pode ser incluída.");
+  }
+  const ciclo = cicloDaAssinatura(sub);
+  if (ciclo !== "mensal") {
+    return erro(409, "NFE_COM_A_NO", `No plano ${ciclo}, a NF-e é incluída com a nó. Fale com a gente pelo WhatsApp.`);
+  }
+  const plano = estado.plano as PlanoDaConta;
+  const semNfe = centavosDoCiclo(plano, "mensal");
+  const comNfe = centavosDoCiclo(plano, "mensal", true);
+
+  // Cupom antes do Pagar.me: com ele inválido, nada muda.
+  const codigo = lerCodigoNfe(b.cupom);
+  if (codigo === false) return erro(422, "CUPOM_INVALIDO", MSG_NFE_CUPOM.CUPOM_INVALIDO, { campo: "cupom" });
+  let desconto: { valor: number; tipo: "percentual" | "valor"; ciclos: number | null } | null = null;
+  if (codigo) {
+    const c = deps.validarCupomNfe ? await deps.validarCupomNfe(estado.tenant_id, codigo).catch(() => null) : null;
+    const tipo = c?.tipo;
+    if (!c || c.ok !== true || (tipo !== "percentual" && tipo !== "valor") || typeof c.valor !== "number" || c.cortesia === true) {
+      const motivo = typeof c?.motivo === "string" && c.motivo in MSG_NFE_CUPOM ? c.motivo : "CUPOM_INVALIDO";
+      return erro(422, motivo, MSG_NFE_CUPOM[motivo], { campo: "cupom" });
+    }
+    desconto = { valor: c.valor, tipo, ciclos: typeof c.ciclos === "number" ? c.ciclos : null };
+    // O cupom é da NF-e: não pode passar do que ela soma à mensalidade.
+    const abate = tipo === "percentual" ? Math.round((comNfe - semNfe) * c.valor / 100) : c.valor;
+    if (abate >= comNfe - semNfe) return erro(422, "CUPOM_PLANO", MSG_NFE_CUPOM.CUPOM_PLANO, { campo: "cupom" });
+    if (tipo === "percentual") desconto = { ...desconto, valor: abate, tipo: "valor" };
+  }
+
+  const base = caminhoAssinatura(sub.pagarme_subscription_id);
+  const itens = await chamar("fiscal_conta_nfe_itens_falhou", "GET", `${base}/items`);
+  if (!itens || !itens.ok) return erro(502, "PAGARME_FALHOU", MSG_PAGARME);
+  const lista = Array.isArray(obj(itens.json).data) ? obj(itens.json).data as unknown[] : [];
+  const ativos = lista.map(obj).filter((i) => i.status === "active" && typeof i.id === "string");
+  if (ativos.length !== 1) {
+    log("error", "fiscal_conta_nfe_itens_inesperados", { tenant_id: estado.tenant_id, ativos: ativos.length });
+    return erro(409, "NFE_COM_A_NO", "Não conseguimos incluir a NF-e por aqui. Fale com a gente pelo WhatsApp.");
+  }
+  const item = ativos[0];
+  const precoAtual = Number(obj(item.pricing_scheme).price);
+
+  // Já cobrada (checkout com NF-e ou clique repetido): só confere a conta.
+  if (precoAtual === comNfe) {
+    const r = await deps.registrarNfe(estado.tenant_id, null);
+    if (!r.ok) return resultadoDoBanco(r);
+    log("info", "fiscal_conta_nfe_ja_cobrada", { tenant_id: estado.tenant_id });
+    return await estadoAtual(userId, deps);
+  }
+  if (precoAtual !== semNfe) {
+    log("error", "fiscal_conta_nfe_preco_inesperado", { tenant_id: estado.tenant_id, preco: precoAtual });
+    return erro(409, "NFE_COM_A_NO", "Não conseguimos incluir a NF-e por aqui. Fale com a gente pelo WhatsApp.");
+  }
+
+  const nome = `${PLANOS_PAGARME[plano].nome} com NFS-e e NF-e`;
+  const caminhoItem = `${base}/items/${encodeURIComponent(String(item.id))}`;
+  const corpoItem = (n: string, preco: number) => ({
+    name: n,
+    description: `Assinatura ${n} · nó tech stack`,
+    quantity: 1,
+    pricing_scheme: { scheme_type: "unit", price: preco },
+  });
+  const put = await chamar("fiscal_conta_nfe_item_falhou", "PUT", caminhoItem, corpoItem(nome, comNfe));
+  if (!put || !put.ok) return erro(502, "PAGARME_FALHOU", MSG_PAGARME);
+
+  if (desconto) {
+    const d = await chamar("fiscal_conta_nfe_desconto_falhou", "POST", `${base}/discounts`, {
+      value: desconto.valor,
+      discount_type: "flat",
+      item_id: item.id,
+      ...(desconto.ciclos ? { cycles: desconto.ciclos } : {}),
+    });
+    if (!d || !d.ok) {
+      // Sem o desconto, o preço volta: a pessoa confirmou o valor com o cupom.
+      const volta = await chamar("fiscal_conta_nfe_item_volta_falhou", "PUT", caminhoItem, corpoItem(PLANOS_PAGARME[plano].nome, semNfe));
+      log("error", "fiscal_conta_nfe_sem_desconto", { tenant_id: estado.tenant_id, preco_voltou: Boolean(volta && volta.ok) });
+      return erro(502, "PAGARME_FALHOU", MSG_PAGARME);
+    }
+  }
+
+  const r = await deps.registrarNfe(estado.tenant_id, desconto ? codigo || null : null);
+  if (!r.ok) {
+    // O Pagar.me já cobra a NF-e: o banco fica para a equipe acertar (o log diz qual conta).
+    log("error", "fiscal_conta_nfe_banco_falhou", { tenant_id: estado.tenant_id, erro: r.erro ?? null });
+    return resultadoDoBanco(r);
+  }
+  log("info", "fiscal_conta_nfe_adicionada", {
+    tenant_id: estado.tenant_id,
+    preco: comNfe,
+    desconto: desconto?.valor ?? 0,
+    ciclos: desconto?.ciclos ?? null,
+  });
+  return await estadoAtual(userId, deps);
+}
+
+/** Código do cupom normalizado; null sem cupom; false fora do formato (o mesmo de assinatura-fiscal). */
+function lerCodigoNfe(valor: unknown): string | null | false {
+  if (valor === undefined || valor === null || valor === "") return null;
+  if (typeof valor !== "string") return false;
+  const codigo = valor.trim().toUpperCase();
+  if (codigo === "") return null;
+  return /^[A-Z0-9_-]{3,40}$/.test(codigo) ? codigo : false;
 }
 
 // ---------------------------------------------------------------------------------------------

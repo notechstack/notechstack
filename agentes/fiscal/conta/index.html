@@ -115,6 +115,21 @@
           </div>
         </div>
       </fieldset>
+      <!-- NF-e na mensalidade (Escritório, mensal): conta.js mostra quando a mensalidade ainda não cobra a NF-e. -->
+      <div class="nf-grupo nf-grupo--coluna" id="fa-nfe-mensal" hidden>
+        <p id="fa-nfe-mensal-texto"></p>
+        <div class="nf-campo"><label for="fa-nfe-cupom">Cupom (opcional)</label><input id="fa-nfe-cupom" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40"></div>
+        <div class="nf-acoes">
+          <button type="button" class="fi-btn fi-btn--borda" id="fa-nfe-abrir">Adicionar NF-e à mensalidade</button>
+        </div>
+        <div class="nf-confirmar" id="fa-nfe-confirmar" hidden>
+          <p id="fa-nfe-pergunta"></p>
+          <div class="nf-acoes">
+            <button type="button" class="fi-btn fi-btn--tinta" id="fa-nfe-sim">Confirmar</button>
+            <button type="button" class="fi-link-btn" id="fa-nfe-nao">Voltar</button>
+          </div>
+        </div>
+      </div>
       <p class="nf-aviso" id="fa-aviso-plano" role="status" hidden></p>
       <form id="fa-form-cartao" class="nf-form" novalidate hidden>
         <fieldset class="nf-grupo">

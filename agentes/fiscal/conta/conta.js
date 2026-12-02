@@ -584,6 +584,7 @@
       $('fa-painel-nfe').hidden = true;
       $('fa-painel-guias').hidden = true;
       $('fa-faixas').hidden = true;
+      $('fa-nfe-mensal').hidden = true;
       return;
     }
     var e = st.estado, a = e.assinatura, emp = e.empresa || {};
@@ -610,6 +611,7 @@
     $('fa-trocar-plano').hidden = true;
     $('fa-abrir-faixas').hidden = !ativa || !!a.cancelamento_agendado_para || a.ciclo === 'anual' || a.ciclo === 'semestral';
     if ($('fa-abrir-faixas').hidden) $('fa-faixas').hidden = true;
+    desenharNfeMensal(e, ativa);
     desenharFaixas(x);
     desenharEmpresas(x);
     preencherFiltros(x);
@@ -674,6 +676,51 @@
       if (r.ok) return carregar();
       if (r.status === 401) return;
       $('fa-confirmar-faixa').hidden = true;
+      nf.aviso($('fa-aviso-plano'), nf.esc(r.mensagem || GENERICO), 'erro');
+    });
+  }
+
+  /* ---------- NF-e na mensalidade (fiscal-conta `adicionar_nfe`, 01/12/2026) ----------
+     Só no Escritório mensal, com assinatura ativa e sem cancelamento agendado, quando a mensalidade ainda não cobra a
+     NF-e (`nfe.na_mensalidade`). Quem já emite NF-e em teste (fundadores) vê o texto de continuar emitindo. */
+  function desenharNfeMensal(e, ativa) {
+    var n = e && e.nfe, a = e && e.assinatura;
+    var mostra = !!(n && !n.na_mensalidade && n.preco_centavos && ativa && !a.cancelamento_agendado_para && !a.cortesia &&
+      (a.ciclo || 'mensal') === 'mensal');
+    $('fa-nfe-mensal').hidden = !mostra;
+    $('fa-nfe-confirmar').hidden = true;
+    if (!mostra) return;
+    var preco = nf.reais(n.preco_centavos);
+    $('fa-nfe-mensal-texto').textContent = n.emite
+      ? 'Sua conta emite NF-e em teste. Para continuar emitindo, inclua a NF-e na mensalidade: + ' + preco + '/mês.'
+      : 'Emita também NF-e (nota de produto) pelo painel e pelo WhatsApp: + ' + preco + '/mês na mensalidade.';
+  }
+  function perguntarNfe() {
+    var n = st.estado && st.estado.nfe;
+    if (!n) return;
+    var cupom = $('fa-nfe-cupom').value.trim().toUpperCase();
+    $('fa-nfe-pergunta').textContent = 'Incluir a NF-e na mensalidade, + ' + nf.reais(n.preco_centavos) + '/mês' +
+      (cupom ? ' (com o cupom ' + cupom + ' aplicado)' : '') + '? O valor novo vale a partir da próxima cobrança.';
+    $('fa-nfe-confirmar').hidden = false;
+    $('fa-nfe-sim').focus();
+  }
+  function adicionarNfe() {
+    var botao = $('fa-nfe-sim');
+    var cupom = $('fa-nfe-cupom').value.trim();
+    nf.ocupado(botao, true, 'Incluindo…');
+    nf.aviso($('fa-aviso-plano'), '');
+    nf.funcao('fiscal-conta', { acao: 'adicionar_nfe', confirmar: true, cupom: cupom || undefined }).then(function (r) {
+      nf.ocupado(botao, false);
+      $('fa-nfe-confirmar').hidden = true;
+      if (r.ok && r.dados && r.dados.tenant_id) {
+        st.estado = r.dados;
+        $('fa-nfe-cupom').value = '';
+        desenhar();
+        nf.aviso($('fa-aviso-plano'), 'NF-e incluída na mensalidade. Ela já aparece no painel e no WhatsApp.', 'ok');
+        return;
+      }
+      if (r.ok) return carregar();
+      if (r.status === 401) return;
       nf.aviso($('fa-aviso-plano'), nf.esc(r.mensagem || GENERICO), 'erro');
     });
   }
@@ -1715,6 +1762,9 @@
   });
   $('fa-faixa-nao').addEventListener('click', function () { $('fa-confirmar-faixa').hidden = true; ec.faixa = null; });
   $('fa-faixa-sim').addEventListener('click', trocarFaixa);
+  $('fa-nfe-abrir').addEventListener('click', perguntarNfe);
+  $('fa-nfe-nao').addEventListener('click', function () { $('fa-nfe-confirmar').hidden = true; });
+  $('fa-nfe-sim').addEventListener('click', adicionarNfe);
   $('fa-painel').addEventListener('click', function (ev) {
     var b = ev.target.closest && ev.target.closest('[data-ir-faixa]');
     if (b) irParaFaixas();
