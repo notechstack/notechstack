@@ -22,6 +22,27 @@
 <link rel="stylesheet" href="/shared/site-layout.css">
 <link rel="stylesheet" href="/agentes/fiscal/fiscal.css?v=8">
 <link rel="stylesheet" href="/agentes/fiscal/paginas.css?v=12">
+<style>
+/* Só desta página. paginas.css (820px) segue valendo para o cadastro e para as contas de uma empresa; a conta
+   Escritório (classe posta por conta.js) ganha largura para as tabelas de empresas, notas e guias. */
+.nf-main.nf-main--escritorio{max-width:1240px}
+/* Minhas empresas: filtro por razão social ou CNPJ acima da tabela. */
+.nf-filtro-empresas{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 16px;margin-top:20px}
+.nf-filtro-empresas .nf-campo{flex:1 1 320px;max-width:460px}
+.nf-filtro-empresas .nf-contador{align-self:flex-end;margin:0;padding-bottom:16px}
+/* Tabela de empresas: situação sem quebrar a pílula e ações em grade de duas colunas; em tela estreita a tabela
+   rola dentro do cartão (.nf-tabela-rolagem) em vez de cortar. */
+.nf-tabela--empresas{min-width:760px}
+.nf-tabela--empresas th[scope=row]{min-width:160px}
+.nf-tabela--empresas td:nth-child(3){min-width:190px}
+.nf-tabela--empresas thead th.nf-num{white-space:normal}
+.nf-tabela--empresas .nf-status{white-space:nowrap}
+.nf-tabela--empresas .nf-situacao-nfe{display:block;margin-top:4px}
+.nf-tabela--empresas .nf-acoes-linha{display:grid;grid-template-columns:repeat(2,max-content);gap:6px}
+.nf-tabela--empresas .nf-acoes-linha .nf-btn-mini{justify-content:center;width:100%}
+.nf-tabela--empresas .nf-linha-vazia td{padding:22px 14px;text-align:center;color:var(--fi-texto-sec)}
+@media(max-width:640px){.nf-tabela--empresas th,.nf-tabela--empresas td{padding:10px}}
+</style>
 <script src="/shared/card-nav.js" defer></script>
 </head>
 <body class="fi-body nf-body">
@@ -264,8 +285,12 @@
           </div>
         </form>
         <p class="nf-aviso" id="fa-aviso-empresas" role="status" hidden></p>
+        <div class="nf-filtro-empresas" id="fa-filtro-empresas" role="search" hidden>
+          <div class="nf-campo"><label for="fa-filtro-empresa">Buscar empresa</label><input id="fa-filtro-empresa" type="search" autocomplete="off" maxlength="80" placeholder="Razão social ou CNPJ" aria-controls="fa-tabela-empresas" aria-describedby="fa-filtro-contador"></div>
+          <small class="nf-contador" id="fa-filtro-contador" aria-live="polite"></small>
+        </div>
         <div class="nf-tabela-rolagem" role="region" aria-labelledby="fa-empresas-titulo" tabindex="0">
-          <table class="nf-tabela" id="fa-tabela-empresas">
+          <table class="nf-tabela nf-tabela--empresas" id="fa-tabela-empresas">
             <thead><tr><th scope="col">Empresa</th><th scope="col">CNPJ</th><th scope="col">Situação</th><th scope="col" class="nf-num">Notas no mês</th><th scope="col">Ações</th></tr></thead>
             <tbody id="fa-empresas-linhas"></tbody>
           </table>
@@ -856,7 +881,7 @@
 <script src="/agentes/fiscal/config.js"></script>
 <script src="/agentes/fiscal/nofiscal.js?v=9"></script>
 <script src="/agentes/fiscal/conta/notas-lista.js?v=4"></script>
-<script src="/agentes/fiscal/conta/conta.js?v=20"></script>
+<script src="/agentes/fiscal/conta/conta.js?v=21"></script>
 <script src="/agentes/fiscal/conta/nfe.js?v=5"></script>
 <script src="/agentes/fiscal/conta/nfe-avulsa.js?v=2"></script>
 <script src="/agentes/fiscal/conta/integracao.js?v=2"></script>

@@ -20,6 +20,9 @@
     $('fa-carregando').hidden = true;
     $('fa-painel').hidden = true;
     $('fa-login').hidden = false;
+    // Outra conta pode entrar em seguida: volta à largura padrão e esquece o filtro de Minhas empresas.
+    $('conteudo').classList.remove('nf-main--escritorio');
+    ec.filtro = '';
     $('fa-form-email').hidden = false;
     $('fa-form-codigo').hidden = true;
     nf.aviso($('fa-aviso-login'), mensagem || '', tipo);
@@ -486,7 +489,7 @@
     cancel_requested: ['Cancelamento pedido', ''], cancelled: ['Cancelada', 'off'], skipped: ['Não emitida', 'off']
   };
   var BOTAO_FAIXA = ' <button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-ir-faixa>Trocar faixa</button>';
-  var ec = { aba: null, acao: null, seletor: null, relCarregado: false, faixa: null };
+  var ec = { aba: null, acao: null, seletor: null, relCarregado: false, faixa: null, filtro: '' };
   var moldeSeletor = $('fa-emp-seletor').cloneNode(true);
 
   function escritorio() { return st.estado && st.estado.escritorio ? st.estado.escritorio : null; }
@@ -565,6 +568,8 @@
       else { p.removeAttribute('role'); p.removeAttribute('aria-labelledby'); }
     });
     $('fa-abas').hidden = !x;
+    // Escritório tem tabelas largas (empresas, notas, guias): a página passa de 820px para 1240px (estilo em index.html).
+    $('conteudo').classList.toggle('nf-main--escritorio', !!x);
     // O módulo Guias pergunta à API se está ligado e só então mostra a aba (e as duas mensalidades em Meus dados).
     if (x) {
       var fx = nf.FAIXAS[x.plano] || { centavos: null };
@@ -852,6 +857,27 @@
       '<td class="nf-num">' + nf.esc(String(emp.notas_mes || 0)) + '</td>' +
       '<td><div class="nf-acoes-linha">' + acoes.join('') + '</div></td></tr>';
   }
+  /* Filtro de Minhas empresas: razão social (sem maiúsculas nem acentos) ou CNPJ, com ou sem máscara. O termo fica em
+     `ec.filtro` e vale de novo a cada redesenho (depois de Enviar A1, Dados fiscais, Atualizar dados, Desativar...). */
+  function semAcento(v) { return String(v || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(); }
+  function empresaNoFiltro(emp, termo) {
+    var t = semAcento(termo).replace(/\s+/g, ' ').trim();
+    if (!t) return true;
+    if (semAcento(emp.razao_social).indexOf(t) >= 0) return true;
+    // Só dígitos e pontuação de CNPJ ("49.607.608", "49607608", "49.607.608/0001-78"): compara pelos dígitos.
+    var d = t.replace(/\D/g, '');
+    return !!d && /^[\d.\/\-\s]+$/.test(t) && nf.digitos(emp.cnpj).indexOf(d) >= 0;
+  }
+  function desenharLinhasEmpresas(x) {
+    var todas = x.empresas, termo = ec.filtro.trim();
+    var vistas = todas.filter(function (emp) { return empresaNoFiltro(emp, termo); });
+    // Com uma empresa só (a do escritório) não há o que filtrar.
+    $('fa-filtro-empresas').hidden = todas.length < 2;
+    if ($('fa-filtro-empresa').value !== ec.filtro) $('fa-filtro-empresa').value = ec.filtro;
+    $('fa-filtro-contador').textContent = termo ? vistas.length + ' de ' + todas.length + (todas.length === 1 ? ' empresa' : ' empresas') : '';
+    $('fa-empresas-linhas').innerHTML = vistas.length || !termo ? vistas.map(linhaEmpresa).join('')
+      : '<tr class="nf-linha-vazia"><td colspan="5">Nenhuma empresa encontrada para “' + nf.esc(termo) + '”.</td></tr>';
+  }
   function desenharEmpresas(x) {
     var f = nf.FAIXAS[x.plano];
     $('fa-empresas-resumo').textContent = (semLimiteDeEmpresas(x)
@@ -862,7 +888,7 @@
     else if (a.status === 'recusada') motivo = 'Pagamento recusado: nenhuma empresa emite até o cartão ser trocado em Meus dados.';
     else if (a.status === 'cancelada') motivo = 'Assinatura cancelada: nenhuma empresa emite.';
     nf.aviso($('fa-aviso-emissao'), nf.esc(motivo), 'erro');
-    $('fa-empresas-linhas').innerHTML = x.empresas.map(linhaEmpresa).join('');
+    desenharLinhasEmpresas(x);
     // A linha da ação aberta pode ter mudado (ex.: desativada): o painel fecha se a empresa sumiu ou desativou.
     if (ec.acao) {
       var atual = empresaPorId(ec.acao.tenantId);
@@ -1774,6 +1800,11 @@
   $('fa-abrir-adicionar').addEventListener('click', abrirAdicionar);
   $('fa-adicionar-cancelar').addEventListener('click', abrirAdicionar);
   $('fa-form-adicionar').addEventListener('submit', adicionarEmpresa);
+  $('fa-filtro-empresa').addEventListener('input', function () {
+    ec.filtro = this.value;
+    var x = escritorio();
+    if (x) desenharLinhasEmpresas(x);
+  });
   $('fa-empresas-linhas').addEventListener('click', function (ev) {
     var b = ev.target.closest && ev.target.closest('button[data-acao]');
     if (b) abrirAcao(b.getAttribute('data-acao'), b.getAttribute('data-tenant'), b);
