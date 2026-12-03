@@ -5,6 +5,7 @@
 import { normalizarInfoComplementar } from '../info-complementar.js'
 import { lerCodigoServico } from './catalogo-servicos.js'
 import { cnpjValido, cpfValido } from './documentos.js'
+import { eventoEscrito, type EventoEscrito } from './evento-conversa.js'
 import { locacaoEscrita, type LocacaoEscrita } from './locacao-conversa.js'
 
 export type Intencao = 'emitir' | 'cancelar' | 'outro'
@@ -53,6 +54,11 @@ export type Parsed = {
    * Quem confere CEP, CNO e o que falta é obra.ts; `cidade` vira o local da prestação quando o pedido não diz outro.
    */
   obra?: ObraEscrita | null
+  /**
+   * Dados do evento como escritos (Robson, Bragantina, 03/12/2026): obrigatórios nos códigos do item 12 (E0390). Quem
+   * confere datas, CEP e o que falta é evento-conversa.ts; `cidade` vira o local da prestação.
+   */
+  evento?: EventoEscrito | null
   /** Nota de aluguel (locacao-conversa.ts): tipo (imóvel ou bem móvel) e os dados como escritos. */
   locacao?: LocacaoEscrita | null
   /** Mês de competência `AAAA-MM` ("competência novembro"), lido por código no texto (conversa.ts), não pela IA. */
@@ -127,6 +133,7 @@ export function validarParsed(bruto: unknown): Parsed {
     informacoes_complementares: normalizarInfoComplementar(obj.informacoes_complementares),
     municipio_prestacao: texto(obj.municipio_prestacao, 80),
     obra: obraEscrita(obj.obra),
+    evento: eventoEscrito(obj.evento),
     locacao: locacaoEscrita(obj.locacao),
     intencao,
   }
