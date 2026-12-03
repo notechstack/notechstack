@@ -242,6 +242,56 @@ test('Minhas empresas: situações e ações por linha', async () => {
   assert.deepEqual(p.rede.de('fiscal-conta:empresa_ativar')[1].corpo, { acao: 'empresa_ativar', tenant_id: EMP_OFF, ativa: true });
 });
 
+test('Minhas empresas: filtro por razão social ou CNPJ, que sobrevive ao redesenho', async () => {
+  // Pedido de cliente (03/12/2026): escritório com dezenas de CNPJs precisa achar a empresa pelo nome ou pelo CNPJ.
+  const SADOCK = '1a2b3c4d-0000-4000-8000-000000000006';
+  const comSadock = () => estadoEscritorio({}, { empresas_ativas: 5, empresas: [...empresas(), { tenant_id: SADOCK, cnpj: '49607608000178', razao_social: 'E TESCH SADOCK SERVIÇOS CONTÁBEIS LTDA', regime: 'simples', principal: false, ativa: true, codigo_servico_nacional: '170201', p_tot_trib_sn: 6, certificado: null, notas_mes: 2, situacao: 'falta_certificado' }] });
+  const p = await painel({
+    'fiscal-conta:estado': r(200, comSadock()),
+    'fiscal-conta:empresa_ativar': () => ({ status: 200, corpo: comSadock() })
+  }, '/agentes/fiscal/conta/#empresas');
+  assert.ok(p.$('conteudo').classList.contains('nf-main--escritorio'), 'conta Escritório ganha a página larga');
+  assert.ok(p.visivel('fa-filtro-empresas'));
+  const nomes = () => [...p.$('fa-empresas-linhas').querySelectorAll('tr')].map((l) => p.texto(l.querySelector('th, td')));
+  assert.equal(nomes().length, 6);
+  assert.equal(p.texto('fa-filtro-contador'), '');
+
+  for (const termo of ['49.607.608', '49607608', 'sadock', 'SADOCK', 'servicos contabeis', '49.607.608/0001-78', '  sadock  ']) {
+    await p.preencher('fa-filtro-empresa', termo);
+    assert.deepEqual(nomes(), ['E TESCH SADOCK SERVIÇOS CONTÁBEIS LTDA'], termo);
+    assert.equal(p.texto('fa-filtro-contador'), '1 de 6 empresas', termo);
+  }
+  await p.preencher('fa-filtro-empresa', 'ltda');
+  assert.equal(nomes().length, 5);
+  assert.equal(p.texto('fa-filtro-contador'), '5 de 6 empresas');
+  // Número que não é de CNPJ não acha por dígito dentro do nome (e não inventa resultado).
+  await p.preencher('fa-filtro-empresa', 'xyz 123');
+  assert.deepEqual(nomes(), ['Nenhuma empresa encontrada para “xyz 123”.']);
+  assert.equal(p.texto('fa-filtro-contador'), '0 de 6 empresas');
+
+  // Depois de uma ação (aqui, Desativar) a tabela é redesenhada com o mesmo filtro.
+  await p.preencher('fa-filtro-empresa', 'padaria');
+  assert.deepEqual(nomes(), ['PADARIA BOA LTDA']);
+  await p.clicar(botaoDe(p, EMP_PRONTA, 'desativar'));
+  await p.clicar('fa-desativar-sim');
+  assert.equal(p.texto('fa-aviso-empresas'), 'Empresa desativada: PADARIA BOA LTDA.');
+  assert.deepEqual(nomes(), ['PADARIA BOA LTDA']);
+  assert.equal(p.$('fa-filtro-empresa').value, 'padaria');
+  assert.equal(p.texto('fa-filtro-contador'), '1 de 6 empresas');
+
+  // Limpar o campo volta a lista inteira.
+  await p.preencher('fa-filtro-empresa', '');
+  assert.equal(nomes().length, 6);
+  assert.equal(p.texto('fa-filtro-contador'), '');
+});
+
+test('Minhas empresas: sem filtro quando só há a empresa do escritório', async () => {
+  const so = estadoEscritorio({}, { empresas_ativas: 1, empresas: empresas().slice(0, 1) });
+  const p = await painel({ 'fiscal-conta:estado': r(200, so) }, '/agentes/fiscal/conta/#empresas');
+  assert.equal(p.visivel('fa-filtro-empresas'), false);
+  assert.equal(p.$('fa-empresas-linhas').querySelectorAll('tr').length, 1);
+});
+
 test('atualizar dados da Receita de empresa já cadastrada', async () => {
   // Caso de 19/11/2026: a empresa mudou de razão social na Receita; o painel não deixava corrigir.
   const renomeada = () => {
