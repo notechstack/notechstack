@@ -35,6 +35,7 @@ import { ATRASO_MS, cancelarNotaSandbox, criarNotaSandbox, notaSandbox, notaSand
 import { registrarSemEndereco, resolverEnderecoDoTomador } from './endereco-tomador.js'
 import { motivoDaRetencao, resolverRetencao, SEM_RETENCAO_PADRAO, type EnderecoDoTomador, type EnderecoNacional } from './retencao.js'
 import { parseNewInvoice, type InvoicePayload } from './validation.js'
+import { exigeEvento, MOTIVO_SEM_EVENTO, problemaDoEvento } from './evento.js'
 import { exigeObra, MOTIVO_SEM_OBRA, problemaDaObra } from './obra.js'
 import { problemaDoCodigoSemTomador } from './tomador-nao-informado.js'
 import { motivoDaExportacao, problemaDaExportacao } from './exportacao-servico.js'
@@ -429,6 +430,14 @@ async function prepararNfse(
     }
   }
 
+  // E0390: código de eventos (item 12) sem o nome, a data e o endereço do evento; a Sefin recusaria.
+  if (problemaDoEvento({ codigo, evento: pedido.servico.evento })) {
+    return {
+      ok: false,
+      resposta: errorResponse('VALIDATION_FAILED', `servico.evento é obrigatório: ${MOTIVO_SEM_EVENTO}`, { campo: 'servico.evento', motivo: 'EVENTO_SEM_DADOS' }),
+    }
+  }
+
   const { nbs, c_ind_op, c_class_trib, municipio_prestacao_ibge } = pedido.servico
   const rtc = Object.fromEntries(Object.entries({ nbs, c_ind_op, c_class_trib, municipio_prestacao_ibge }).filter(([, v]) => v !== undefined))
   const base = payloadDaNota(
@@ -438,6 +447,7 @@ async function prepararNfse(
       descricao: pedido.servico.descricao ?? DESCRICAO_PADRAO,
       municipio_prestacao_ibge: municipio_prestacao_ibge ?? null,
       obra: exigeObra(codigo) ? (pedido.servico.obra ?? null) : null,
+      evento: exigeEvento(codigo) ? (pedido.servico.evento ?? null) : null,
       locacao,
       exportacao,
     },

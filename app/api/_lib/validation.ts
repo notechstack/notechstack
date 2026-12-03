@@ -25,6 +25,7 @@ import { DpsInvalidError, parseNbs } from './dps-builder.js'
 import { lerCompetencia } from './competencia.js'
 import { lerInfoComplementar, MAX_INFO_COMPLEMENTAR } from './info-complementar.js'
 import { lerMunicipioPrestacao } from './local-prestacao.js'
+import { lerEvento, type Evento } from './evento.js'
 import { lerObra, type Obra } from './obra.js'
 import type { EnderecoNacional, Retencao, RetencaoDoPedido } from './retencao.js'
 
@@ -45,6 +46,8 @@ export type InvoicePayload = {
     municipio_prestacao_ibge?: string
     /** `serv/obra` (obra.ts): `{ cno }` ou o endereço. Obrigatório nos códigos de construção civil (E0370). */
     obra?: Record<string, string>
+    /** `serv/atvEvento` (evento.ts): nome, datas e o endereço ou o `id`. Obrigatório nos códigos do item 12 (E0390). */
+    evento?: Record<string, string>
     /** `IBSCBS/imovel` ou `bensMoveis` (locacao.ts): `{ imovel }` ou `{ bens }`, nos códigos 99.03.01 e 99.04.01. */
     locacao?: Record<string, unknown>
     /** `serv/comExt` e `tribISSQN 3` (exportacao-servico.ts). */
@@ -77,6 +80,7 @@ export type PedidoDaApi = {
     c_class_trib?: string
     municipio_prestacao_ibge?: string
     obra?: Obra
+    evento?: Evento
     /** Como veio (locacao.ts): quem confere contra o código final, que pode vir da empresa, é a rota. */
     locacao?: unknown
     /** Exportação de serviço, já lida (exportacao-servico.ts). */
@@ -208,9 +212,12 @@ export function parseNewInvoice(body: unknown, agora: Date = new Date()): Valida
     (isObject(body.tomador) && isObject(body.tomador.endereco)
       ? unknownField(body.tomador.endereco, ['cep', 'logradouro', 'numero', 'complemento', 'bairro', 'municipio_ibge'], 'tomador.endereco.')
       : null) ??
-    (isObject(body.servico) ? unknownField(body.servico, ['codigo_servico_nacional', 'descricao', 'nbs', 'c_ind_op', 'c_class_trib', 'municipio_prestacao_ibge', 'obra', 'locacao', 'exportacao'], 'servico.') : null) ??
+    (isObject(body.servico) ? unknownField(body.servico, ['codigo_servico_nacional', 'descricao', 'nbs', 'c_ind_op', 'c_class_trib', 'municipio_prestacao_ibge', 'obra', 'evento', 'locacao', 'exportacao'], 'servico.') : null) ??
     (isObject(body.servico) && isObject(body.servico.exportacao) ? unknownField(body.servico.exportacao, [...CAMPOS_EXPORTACAO], 'servico.exportacao.') : null) ??
     (isObject(body.servico) && isObject(body.servico.obra) ? unknownField(body.servico.obra, ['cno', 'cep', 'logradouro', 'numero', 'complemento', 'bairro'], 'servico.obra.') : null) ??
+    (isObject(body.servico) && isObject(body.servico.evento)
+      ? unknownField(body.servico.evento, ['nome', 'data_inicio', 'data_fim', 'id', 'cep', 'logradouro', 'numero', 'complemento', 'bairro'], 'servico.evento.')
+      : null) ??
     camposDaLocacao(body.servico) ??
     (isObject(body.retencao) ? unknownField(body.retencao, ['retem_iss', 'aliquota_iss', 'retem_inss', 'inss', 'irrf', 'csrf'], 'retencao.') : null)
   if (extra) return { ok: false, code: 'UNKNOWN_FIELD', message: `campo não aceito: ${extra}` }
@@ -257,7 +264,7 @@ export function parseNewInvoice(body: unknown, agora: Date = new Date()): Valida
     if (error instanceof DpsInvalidError) return fail(`servico.nbs: ${error.message}`)
     throw error
   }
-  const rtc: { nbs?: string; c_ind_op?: string; c_class_trib?: string; municipio_prestacao_ibge?: string; obra?: Obra; locacao?: unknown; exportacao?: Exportacao } = nbs
+  const rtc: { nbs?: string; c_ind_op?: string; c_class_trib?: string; municipio_prestacao_ibge?: string; obra?: Obra; evento?: Evento; locacao?: unknown; exportacao?: Exportacao } = nbs
     ? { nbs }
     : {}
   for (const campo of ['c_ind_op', 'c_class_trib'] as const) {
@@ -273,6 +280,9 @@ export function parseNewInvoice(body: unknown, agora: Date = new Date()): Valida
   const obra = lerObra(servico.obra)
   if (!obra.ok) return fail(`servico.obra ${obra.erro}`)
   if (obra.obra) rtc.obra = obra.obra
+  const evento = lerEvento(servico.evento, agora)
+  if (!evento.ok) return fail(`servico.evento: ${evento.erro}`)
+  if (evento.evento) rtc.evento = evento.evento
   if (servico.locacao !== undefined && servico.locacao !== null) {
     if (!isObject(servico.locacao)) return fail('servico.locacao deve ser um objeto: { imovel } ou { bens }')
     rtc.locacao = servico.locacao

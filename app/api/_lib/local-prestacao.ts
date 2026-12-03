@@ -115,8 +115,8 @@ export function lerMunicipioPrestacao(
 // - Retenção com outro município: as E0031/E0672 só valem quando o tomador emite a DPS; a nó emite como prestador.
 // - E0370: o grupo `obra` (construção civil) é obrigatório nesses códigos, com ou sem outro local; a nó o envia desde
 //   19/11/2026 (obra.ts), e quem barra o pedido sem os dados da obra é `problemaDaObra`.
-// - E0390: o grupo `atvEvento` (item 12) é obrigatório, e a nó ainda não o envia. Com local informado, esses códigos são
-//   barrados aqui, com o motivo, em vez de ir à Sefin.
+// - E0390: o grupo `atvEvento` (item 12) é obrigatório. O WhatsApp e a API o enviam desde 03/12/2026 (evento.ts); a
+//   planilha e o painel ainda não, e com local informado esses códigos são barrados lá (`problemaDoLocal`).
 
 /** E1317 (aba MUN.INCID_INFO.SERV., coluna LP): ISS devido no município da prestação. */
 export const CODIGOS_ISS_NO_LOCAL = new Set([
@@ -129,11 +129,9 @@ export const CODIGOS_ISS_NO_LOCAL = new Set([
 ])
 /** E0370: grupo `obra` obrigatório (obra.ts, que monta o grupo). */
 export { CODIGOS_COM_OBRA } from './obra.js'
-/** E0390: grupo `atvEvento` obrigatório (todo o item 12). */
-export const CODIGOS_COM_EVENTO = new Set([
-  '120101', '120201', '120301', '120401', '120501', '120601', '120701', '120801', '120901', '120902', '120903',
-  '121001', '121101', '121201', '121301', '121401', '121501', '121601', '121701',
-])
+/** E0390: grupo `atvEvento` obrigatório (evento.ts, que monta o grupo). */
+export { CODIGOS_COM_EVENTO } from './evento.js'
+import { CODIGOS_COM_EVENTO } from './evento.js'
 
 /** O ISS desta nota é devido no local da prestação (e não no município da empresa). */
 export const issNoLocalDaPrestacao = (codigo: string) => CODIGOS_ISS_NO_LOCAL.has(codigo)

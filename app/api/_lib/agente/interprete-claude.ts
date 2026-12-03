@@ -42,6 +42,25 @@ export const SCHEMA_PARSED = {
       required: ['cno', 'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade'],
       additionalProperties: false,
     },
+    // Evento (03/12/2026, E0390), no mesmo formato da obra: sem `anyOf`. Campo não escrito vem "" e `eventoEscrito`
+    // vira null.
+    evento: {
+      type: 'object',
+      properties: {
+        nome: TEXTO,
+        data_inicio: TEXTO,
+        data_fim: TEXTO,
+        cep: TEXTO,
+        logradouro: TEXTO,
+        numero: TEXTO,
+        complemento: TEXTO,
+        bairro: TEXTO,
+        cidade: TEXTO,
+        id: TEXTO,
+      },
+      required: ['nome', 'data_inicio', 'data_fim', 'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'id'],
+      additionalProperties: false,
+    },
     // Locação (26/11/2026), no mesmo formato da obra: sem `anyOf`, para caber no limite de 16 uniões da saída
     // estruturada. Campo não escrito vem "" e `locacaoEscrita` vira null; `tipo` "" = não é locação.
     locacao: {
@@ -71,7 +90,7 @@ export const SCHEMA_PARSED = {
     },
     intencao: { type: 'string', enum: ['emitir', 'cancelar', 'outro'] },
   },
-  required: ['tomador', 'documento', 'valor', 'modelo', 'descricao', 'prestador', 'iss_retido', 'aliquota_iss', 'inss_retido', 'inss', 'codigo_servico', 'servico', 'informacoes_complementares', 'municipio_prestacao', 'obra', 'locacao', 'intencao'],
+  required: ['tomador', 'documento', 'valor', 'modelo', 'descricao', 'prestador', 'iss_retido', 'aliquota_iss', 'inss_retido', 'inss', 'codigo_servico', 'servico', 'informacoes_complementares', 'municipio_prestacao', 'obra', 'evento', 'locacao', 'intencao'],
   additionalProperties: false,
 }
 
@@ -95,6 +114,7 @@ export const INSTRUCOES = [
   '- informacoes_complementares: o que a pessoa pede para ir nas informações complementares da nota, e não na descrição do serviço: dados bancários (banco, agência, conta, PIX), observações ("obs: …"), número de pedido ou contrato, ou o que vier depois de "informações complementares". Copie como está escrito, sem mudar nenhum número. Isso não entra em descricao. Senão null.',
   '- municipio_prestacao: a cidade onde o serviço foi prestado, só quando a mensagem diz ("serviço prestado em Campinas", "prestado em Campinas/SP", "realizado em Santos", "local da prestação: Jundiaí"), com a UF se vier escrita ("Campinas/SP"); senão null. A cidade do cliente, do endereço ou da empresa não é o local da prestação. Isso não entra em descricao.',
   '- obra: os dados da obra (construção civil, reforma, alvenaria) quando a mensagem traz o endereço ou o CNO da obra ("obra na Rua das Flores, 120, Centro, CEP 12900-000, Atibaia/SP", "endereço da obra: …", "CNO 12.345.67890/12"), ou quando a mensagem é só um endereço ou um CNO, que é a resposta à pergunta dos dados da obra. cno: o número do CNO ou CEI como escrito; cep: como escrito; logradouro: tipo e nome da rua ("Rua das Flores"); numero: o número do imóvel ("120", "s/n"); complemento: casa, bloco, lote, quadra, se houver; bairro; cidade: a cidade da obra com a UF se vier ("Atibaia/SP"). Campo não escrito fica "" (texto vazio); sem nada da obra, todos os campos de obra ficam "". O endereço da obra não entra em descricao nem em municipio_prestacao.',
+  '- evento: os dados do evento (festa, casamento, show, formatura, feira, congresso, espetáculo) quando a mensagem traz o nome, a data ou o local do evento ("evento Casamento Ana e Pedro dia 06/12 no Espaço Verde, Rua das Flores, 120, Centro, CEP 12900-000"), ou quando a mensagem só traz esses dados, que é a resposta à pergunta dos dados do evento. nome: o nome ou a descrição curta do evento ("Casamento Ana e Pedro", "Formatura Medicina 2026"); data_inicio e data_fim: as datas como DD/MM/AAAA (sem o ano escrito, DD/MM); evento de um dia só: as duas iguais; "de 05 a 07/12": data_inicio 05/12 e data_fim 07/12; cep, logradouro ("Rua das Flores"), numero, complemento, bairro: o endereço do local do evento; cidade: a cidade do evento com a UF se vier ("Atibaia/SP"); id: o código do evento dado pela prefeitura, só se a mensagem disser. Campo não escrito fica "" (texto vazio); sem nada de evento, todos os campos de evento ficam "". O nome, a data e o endereço do evento não entram em descricao, em obra nem em municipio_prestacao.',
   '- locacao: quando a nota é de aluguel ou locação ("nota de aluguel", "nota de locação", "aluguel do apartamento", "locação da betoneira"), ou quando a mensagem só traz os dados do imóvel ou do bem alugado, que é a resposta à pergunta da locação. tipo: "imovel" para casa, apartamento, sala, loja, galpão, terreno, imóvel; "movel" para carro, máquina, equipamento, betoneira, andaime, notebook, móvel; "" se a mensagem não diz. Do imóvel: cidade (com a UF se vier, "Campinas/SP"), cep, logradouro ("Rua das Flores"), numero, complemento (apto, sala, bloco), bairro, inscricao_imobiliaria (a inscrição do IPTU, se vier), residencial ("sim" para casa e apartamento ou quando diz residencial; "nao" para sala, loja, galpão ou quando diz comercial; senão null), copropriedade (a parte do dono quando diz, "50%"), valor_total (o aluguel inteiro, só quando a nota é de uma parte dele), vencimento (data do vencimento do aluguel, se vier). Do bem: bem (o que é, "Betoneira 400 litros"), ncm (como escrito), quantidade (o número de bens, "2"). Campo não escrito fica "" (texto vazio); sem nada de locação, tipo e todos os campos de locacao ficam "". Na locação, o tomador é o inquilino; o endereço e a cidade do imóvel não entram em descricao nem em municipio_prestacao, e não preencha servico nem codigo_servico.',
   'Não emita nem confirme nada: você só lê o pedido.',
 ].join('\n')

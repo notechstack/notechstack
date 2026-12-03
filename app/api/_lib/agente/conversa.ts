@@ -20,6 +20,7 @@ import {
 } from '../local-prestacao.js'
 import { logEvent } from '../log.js'
 import { avisosDaLocacao, ehLocacao, linhasDaLocacao, locacaoLigada, MENSAGEM_LOCACAO_DESLIGADA } from '../locacao.js'
+import { exigeEvento, rotuloDoEvento } from '../evento.js'
 import { exigeObra, lerObra, problemaDaObra, rotuloDaObra, type CampoDaObra, type Obra } from '../obra.js'
 import type { InvoicePayload } from '../validation.js'
 import {
@@ -59,6 +60,7 @@ import {
   type EmpresaDaConta,
 } from './emitente.js'
 import { validarParsed, type Interprete, type ObraEscrita, type Parsed } from './interprete.js'
+import { eventoDoRascunho, juntarEvento, textoDoEventoQueFalta, type EventoEscrito } from './evento-conversa.js'
 import { codigoDaLocacao, juntarLocacao, locacaoDoRascunho, textoDaLocacaoQueFalta, type LocacaoEscrita } from './locacao-conversa.js'
 import { linksDoSite, type Links } from './links.js'
 import { lerPayload, numeroDaNota, payloadDaNota, type ServicoDoPedido, type TomadorDoPedido } from './notas.js'
@@ -413,6 +415,13 @@ type Conversa = {
    * `servico.locacao` (locacao-conversa.ts) ou pergunta o que falta.
    */
   locacao_rascunho?: LocacaoEscrita | null
+  /**
+   * Nota de evento (Robson, Bragantina, 03/12/2026, E0390): nome, datas e local escritos até aqui. Cada mensagem soma;
+   * o resumo monta o `servico.evento` (evento-conversa.ts) ou pergunta o que falta.
+   */
+  evento_rascunho?: EventoEscrito | null
+  /** A última pergunta do evento (o que falta), repetida se a pessoa responder *confirmar* antes. */
+  evento_pergunta?: string | null
   /** A última pergunta da locação (o que falta), repetida se a pessoa responder *confirmar* antes. */
   locacao_pergunta?: string | null
 }
@@ -584,6 +593,7 @@ export function textoDoResumo(
         competencia && campo('Competência', `${competenciaPorExtenso(competencia)} (${competenciaBr(competencia)})`),
         localPrestacao && campo('Local da prestação', localPrestacao),
         servico.obra && campo('Obra', rotuloDaObra(servico.obra)),
+        servico.evento && campo('Evento', rotuloDoEvento(servico.evento)),
         ...(servico.locacao ? linhasDaLocacao(servico.locacao).map(comRotulo) : []),
       ],
       [campo('Valor', formatarReais(valor)), ...linhasDaRetencao(valor, retencao).map(comRotulo)],
@@ -734,6 +744,16 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
   const servicoLido = conversa.servico as ServicoDoPedido
   let servico: ServicoDoPedido =
     servicoLido.municipio_prestacao_ibge && servicoLido.municipio_prestacao_ibge === sede ? { ...servicoLido, municipio_prestacao_ibge: null } : servicoLido
+  // E0390: nos códigos de eventos (item 12), o rascunho vira `servico.evento`; a cidade do evento, quando é outra que não
+  // a da empresa e o pedido não diz outro local, vira o local da prestação (o ISS do item 12 é devido lá, E1317).
+  let faltaEvento: string | null = null
+  if (exigeEvento(servico.codigo)) {
+    const lido = eventoDoRascunho(conversa.evento_rascunho, ctx.agora)
+    if (lido.ok) {
+      servico = { ...servico, evento: lido.evento }
+      if (lido.municipio && lido.municipio !== sede && !servico.municipio_prestacao_ibge) servico = { ...servico, municipio_prestacao_ibge: lido.municipio }
+    } else faltaEvento = textoDoEventoQueFalta(lido.faltando, lido.erro, sede ? rotuloMunicipio(sede) : null)
+  } else if (servico.evento) servico = { ...servico, evento: null }
   const local = servico.municipio_prestacao_ibge ?? null
   const padrao = linha ? padraoDaLinha(linha) : SEM_RETENCAO_PADRAO
   const regime = typeof linha?.regime === 'string' ? linha.regime : null
@@ -758,11 +778,14 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
   }
   const nomeDaEmpresa = typeof linha?.razao_social === 'string' ? linha.razao_social : null
   const retencao = resolvida.ok && !problema ? resolvida.retencao : null
-  if (!problema) problema = problemaDoLocal({ codigo: servico.codigo, municipioPrestacao: local })
+  // O grupo do evento vai na nota: com ele, o local informado não é mais barrado (LOCAL_EXIGE_EVENTO).
+  if (!problema && !exigeEvento(servico.codigo)) problema = problemaDoLocal({ codigo: servico.codigo, municipioPrestacao: local })
   // E0370: código de construção civil sem os dados da obra. Fora desses códigos, a obra não vai na nota.
   if (!exigeObra(servico.codigo) && servico.obra) servico = { ...servico, obra: null }
   const faltaObra = !problema && problemaDaObra({ codigo: servico.codigo, obra: servico.obra }) !== null
   if (faltaObra) problema = 'OBRA_SEM_DADOS'
+  if (faltaEvento && !problema) problema = 'EVENTO_SEM_DADOS'
+  else faltaEvento = null
   // Locação (99.03.01, 99.04.01): fora da flag, a mensagem de que entra quando a Receita liberar; sem os dados do imóvel
   // ou do bem, a pergunta guiada (a próxima mensagem completa o pedido).
   let faltaLocacao: string | null = null
@@ -804,9 +827,10 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
     retencao,
     endereco,
     retencao_problema: problema,
-    // Sem os dados da obra ou da locação, a próxima mensagem já é lida como a correção.
-    corrigindo: faltaObra || faltaLocacao !== null,
+    // Sem os dados da obra, do evento ou da locação, a próxima mensagem já é lida como a correção.
+    corrigindo: faltaObra || faltaLocacao !== null || faltaEvento !== null,
     locacao_pergunta: faltaLocacao,
+    evento_pergunta: faltaEvento,
     info_perguntada: Boolean(conversa.info_perguntada || perguntar),
     info_aberta: perguntar,
   }
@@ -814,6 +838,10 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
   if (faltaObra) {
     logEvent('agente.obra_pedida', { request_id: pedidoId, tenant_id: tenantId, parcial: Boolean(conversa.obra_rascunho) })
     return [textoDaObraQueFalta(conversa.obra_rascunho, sede ? rotuloMunicipio(sede) : null)]
+  }
+  if (faltaEvento) {
+    logEvent('agente.evento_pedido', { request_id: pedidoId, tenant_id: tenantId, parcial: Boolean(conversa.evento_rascunho) })
+    return [faltaEvento]
   }
   if (faltaLocacao) {
     logEvent('agente.locacao_pedida', { request_id: pedidoId, tenant_id: tenantId, parcial: Boolean(conversa.locacao_rascunho) })
@@ -836,8 +864,8 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
     conversa.emitente,
     retencao,
     conversa.informacoes_complementares,
-    // Na obra, o local aparece sempre (é onde o ISS é devido), mesmo sendo a cidade da empresa.
-    local ? rotuloDoLocal(local, servico.codigo) : servico.obra && sede ? rotuloDoLocal(sede, servico.codigo) : null,
+    // Na obra e no evento, o local aparece sempre (é onde o ISS é devido), mesmo sendo a cidade da empresa.
+    local ? rotuloDoLocal(local, servico.codigo) : (servico.obra || servico.evento) && sede ? rotuloDoLocal(sede, servico.codigo) : null,
     endereco,
     semEndereco,
     naLocacao ? avisosDaLocacao(servico.codigo, regime) : [],
@@ -1492,8 +1520,9 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
     const municipio_prestacao = parsed.municipio_prestacao ?? atual.servico?.municipio_prestacao_ibge ?? null
     const obra = juntarObra(atual.obra_rascunho, parsed.obra).rascunho
     const locacao = juntarLocacao(atual.locacao_rascunho, parsed.locacao)
+    const evento = juntarEvento(atual.evento_rascunho, parsed.evento)
     const competencia = parsed.competencia ?? atual.competencia ?? null
-    await pedidoDeEmissao(ctx, { ...parsed, intencao: 'emitir', valor: parsed.valor ?? atual.valor ?? null, informacoes_complementares, municipio_prestacao, obra, locacao, competencia }, tokens, {
+    await pedidoDeEmissao(ctx, { ...parsed, intencao: 'emitir', valor: parsed.valor ?? atual.valor ?? null, informacoes_complementares, municipio_prestacao, obra, locacao, evento, competencia }, tokens, {
       emitenteId: parsed.prestador ? undefined : pedido.tenant_id,
     })
     return true
@@ -1527,6 +1556,7 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
           municipio_prestacao: parsed.municipio_prestacao ?? atual.servico?.municipio_prestacao_ibge ?? null,
           obra: juntarObra(atual.obra_rascunho, parsed.obra).rascunho,
           locacao: juntarLocacao(atual.locacao_rascunho, parsed.locacao),
+          evento: juntarEvento(atual.evento_rascunho, parsed.evento),
           competencia: parsed.competencia ?? atual.competencia ?? null,
           intencao: 'emitir',
         },
@@ -1590,6 +1620,15 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
     const { cep, logradouro, numero, complemento, bairro, cidade } = parsed.obra
     parsed = { ...parsed, obra: null, locacao: { cep, logradouro, numero, complemento, bairro, cidade } }
   }
+  // Num pedido de evento, um endereço sozinho é o do local do evento, mesmo que a IA o leia como o da obra.
+  const noEvento = Boolean(atual.servico && exigeEvento(atual.servico.codigo))
+  if (noEvento && parsed.obra && !parsed.obra.cno) {
+    const { cep, logradouro, numero, complemento, bairro, cidade } = parsed.obra
+    const doEndereco = Object.fromEntries(Object.entries({ cep, logradouro, numero, complemento, bairro, cidade }).filter(([, v]) => v))
+    parsed = { ...parsed, obra: null, evento: { ...doEndereco, ...(parsed.evento ?? {}) } }
+  }
+  // Nome, datas ou local do evento (ou a resposta à pergunta do evento): somam ao rascunho.
+  const eventoNovo = parsed.evento ? juntarEvento(atual.evento_rascunho, parsed.evento) : null
   // Endereço ou CNO da obra na correção (ou como resposta à pergunta da obra): soma ao que já veio.
   const obraNova = parsed.obra && !naLocacao ? juntarObra(atual.obra_rascunho, parsed.obra) : null
   // Dados do imóvel ou do bem (ou a resposta à pergunta da locação): somam ao rascunho; o tipo pode trocar o código.
@@ -1600,7 +1639,7 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
     return true
   }
   const competenciaNova = parsed.competencia ?? null
-  if ((parsed.valor || parsed.descricao || retencaoNova || codigoNovo || infoNova || localNovo || obraNova || locacaoNova || competenciaNova) && valor && (atual.tomador || atual.tomador_nao_informado) && atual.servico) {
+  if ((parsed.valor || parsed.descricao || retencaoNova || codigoNovo || infoNova || localNovo || obraNova || locacaoNova || eventoNovo || competenciaNova) && valor && (atual.tomador || atual.tomador_nao_informado) && atual.servico) {
     const servico: ServicoDoPedido = {
       ...atual.servico,
       ...(parsed.descricao ? { descricao: parsed.descricao } : {}),
@@ -1620,8 +1659,9 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
       ...(competenciaNova ? { competencia: competenciaNova } : {}),
       ...(obraNova ? { obra_rascunho: obraNova.rascunho } : {}),
       ...(locacaoNova ? { locacao_rascunho: locacaoNova } : {}),
+      ...(eventoNovo ? { evento_rascunho: eventoNovo } : {}),
     }
-    const mudou = [parsed.valor && 'valor', parsed.descricao && 'descricao', retencaoNova && 'retencao', codigoNovo && 'codigo', infoNova && 'info_complementar', localNovo && 'local', obraNova && 'obra', locacaoNova && 'locacao', competenciaNova && 'competencia']
+    const mudou = [parsed.valor && 'valor', parsed.descricao && 'descricao', retencaoNova && 'retencao', codigoNovo && 'codigo', infoNova && 'info_complementar', localNovo && 'local', obraNova && 'obra', eventoNovo && 'evento', locacaoNova && 'locacao', competenciaNova && 'competencia']
       .filter(Boolean)
       .join(' e ')
     logEvent('agente.pedido_corrigido', { request_id: pedido.id, mudou })
@@ -1663,6 +1703,8 @@ async function confirmar(ctx: Contexto, pedido: Pedido): Promise<void> {
         ctx,
         problema === 'OBRA_SEM_DADOS'
           ? textoDaObraQueFalta(pedido.conversa.obra_rascunho, null)
+          : problema === 'EVENTO_SEM_DADOS'
+            ? (pedido.conversa.evento_pergunta ?? textoDoEventoQueFalta([], null, null))
           : problema === 'LOCACAO_SEM_DADOS'
             ? (pedido.conversa.locacao_pergunta ?? textoDaLocacaoQueFaltaNoPedido(pedido.conversa))
             : problema === 'LOCACAO_INDISPONIVEL' || problema === 'LOCACAO_SEM_ISS'
@@ -2261,6 +2303,7 @@ async function pedidoDeEmissao(
   const rascunhoDaObra = {
     ...(daObra.rascunho ? { obra_rascunho: daObra.rascunho } : {}),
     ...(parsed.locacao ? { locacao_rascunho: parsed.locacao } : {}),
+    ...(parsed.evento ? { evento_rascunho: parsed.evento } : {}),
   }
 
   if (modelo) {
