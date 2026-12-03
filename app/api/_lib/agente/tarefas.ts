@@ -15,6 +15,7 @@ import { expirarLotes } from './lote.js'
 import { fecharLotes } from './lote-retorno.js'
 import { enviarReservaDeBoasVindas } from './reserva.js'
 import { enviarResumoMensal } from './resumo-mensal.js'
+import { vigiarWhatsApp } from './saude-whatsapp.js'
 
 export type AgenteDeps = {
   whatsapp: EnviaWhatsApp
@@ -63,6 +64,9 @@ export async function tarefasDoAgente(
     ['lotes_concluidos', () => fecharLotes(deps, { tenantIds })],
     ['reservas_de_boas_vindas', () => enviarReservaDeBoasVindas(deps, { tenantIds })],
     ['lista_de_abandono', () => enviarListaDeAbandono(deps, { tenantIds })],
+    // Robô fora (WhatsApp bloqueado, token caído, webhook parado): um e-mail por incidente e outro quando volta.
+    // Antes dos alertas da central, que assim não repetem, a cada minuto, as falhas do incidente aberto.
+    ['saude_do_whatsapp', () => vigiarWhatsApp(deps, { tenantIds })],
     ['alertas_da_central', () => enviarAlertasDaCentral(deps, { tenantIds })],
     ['retencao_da_central', () => retencaoDaCentral(db, agora, { tenantIds })],
   ]
