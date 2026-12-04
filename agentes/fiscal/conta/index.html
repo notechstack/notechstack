@@ -262,7 +262,7 @@
         <p class="nf-aviso nf-aviso--erro" id="fa-aviso-emissao" role="status" hidden></p>
         <div class="nf-acoes"><button type="button" class="fi-btn fi-btn--tinta" id="fa-abrir-adicionar" aria-expanded="false" aria-controls="fa-form-adicionar">Adicionar empresa</button></div>
         <form id="fa-form-adicionar" class="nf-form nf-bloco" novalidate hidden>
-          <div class="nf-campo"><label for="fa-add-cnpj">CNPJ da empresa</label><input id="fa-add-cnpj" inputmode="numeric" autocomplete="off" maxlength="18" placeholder="00.000.000/0000-00"><small class="nf-erro" id="fa-add-cnpj-erro" hidden></small></div>
+          <div class="nf-campo"><label for="fa-add-cnpj">CNPJ da empresa</label><input id="fa-add-cnpj" inputmode="numeric" autocomplete="off" placeholder="00.000.000/0000-00"><small class="nf-erro" id="fa-add-cnpj-erro" hidden></small></div>
           <p class="nf-dica nf-campo--largo">Razão social, município e regime vêm da Receita Federal. A empresa precisa ser MEI ou do Simples Nacional; Lucro Presumido e Real, nas cidades que usam o Emissor Nacional para todas as empresas (cidade nova é conferida na primeira nota).</p>
           <fieldset class="nf-grupo nf-campo--largo" id="fa-add-regime" hidden>
             <legend>Regime tributário da empresa</legend>
@@ -387,7 +387,7 @@
             <label class="nf-aceite" style="grid-column:1/-1"><input type="checkbox" id="fa-av-exp-enviar_mdic"> <span>Compartilhar esta nota com o MDIC (Secretaria de Comércio Exterior).</span></label>
             <small class="nf-erro" id="fa-av-exp-erro" style="grid-column:1/-1" hidden></small>
           </fieldset>
-          <div class="nf-campo"><label for="fa-av-documento">CPF ou CNPJ do cliente</label><input id="fa-av-documento" inputmode="numeric" autocomplete="off" maxlength="18"><small class="nf-erro" id="fa-av-documento-erro" hidden></small></div>
+          <div class="nf-campo"><label for="fa-av-documento">CPF ou CNPJ do cliente</label><input id="fa-av-documento" inputmode="numeric" autocomplete="off"><small class="nf-erro" id="fa-av-documento-erro" hidden></small></div>
           <div class="nf-campo"><label for="fa-av-nome">Nome ou razão social</label><input id="fa-av-nome" autocomplete="off" maxlength="150"><small class="nf-erro" id="fa-av-nome-erro" hidden></small></div>
           <div class="nf-campo"><label for="fa-av-email">E-mail do cliente (opcional)</label><input id="fa-av-email" type="email" autocomplete="off" maxlength="160"><small class="nf-erro" id="fa-av-email-erro" hidden></small></div>
           <label class="nf-aceite nf-campo--largo" id="fa-av-salvar-caixa"><input type="checkbox" id="fa-av-salvar" checked aria-controls="fa-av-salvar-campo"> <span>Salvar este cliente para as próximas notas (aqui e no WhatsApp).</span></label>
@@ -615,7 +615,7 @@
           <fieldset class="nf-grupo" id="fa-nfa-destinatario">
             <legend style="grid-column:1/-1">Destinatário</legend>
             <div class="nf-campo nf-campo--largo"><label for="fa-nfa-cliente">Cliente</label><select id="fa-nfa-cliente"><option value="">Cliente novo</option></select><small class="nf-dica">Os destinatários das NF-e anteriores desta empresa.</small></div>
-            <div class="nf-campo"><label for="fa-nfa-documento">CPF ou CNPJ</label><input id="fa-nfa-documento" inputmode="numeric" autocomplete="off" maxlength="18"></div>
+            <div class="nf-campo"><label for="fa-nfa-documento">CPF ou CNPJ</label><input id="fa-nfa-documento" inputmode="numeric" autocomplete="off"></div>
             <div class="nf-campo"><label for="fa-nfa-nome">Nome ou razão social</label><input id="fa-nfa-nome" autocomplete="off" maxlength="60"></div>
             <div class="nf-campo"><label for="fa-nfa-ie">Inscrição estadual</label><input id="fa-nfa-ie" autocomplete="off" maxlength="20"><small class="nf-dica">Vazio: não contribuinte. ISENTO: contribuinte isento.</small></div>
             <div class="nf-campo"><label for="fa-nfa-email">E-mail (opcional)</label><input id="fa-nfa-email" type="email" autocomplete="off" maxlength="60"></div>
@@ -645,7 +645,7 @@
             <div class="nf-form">
               <div class="nf-campo nf-campo--largo"><label for="fa-nfa-modalidade">Modalidade do frete</label><select id="fa-nfa-modalidade"><option value="">Automática (emitente com frete, sem frete sem valor)</option><option value="0">0 - Por conta do emitente (CIF)</option><option value="1">1 - Por conta do destinatário (FOB)</option><option value="2">2 - Por conta de terceiros</option><option value="3">3 - Transporte próprio do remetente</option><option value="4">4 - Transporte próprio do destinatário</option><option value="9">9 - Sem frete</option></select></div>
               <div class="nf-campo nf-campo--largo"><label for="fa-nfa-transportadora">Transportadora</label><select id="fa-nfa-transportadora"><option value="">Nova (ou nenhuma)</option></select></div>
-              <div class="nf-campo"><label for="fa-nfa-t-documento">CNPJ ou CPF</label><input id="fa-nfa-t-documento" inputmode="numeric" autocomplete="off" maxlength="18"></div>
+              <div class="nf-campo"><label for="fa-nfa-t-documento">CNPJ ou CPF</label><input id="fa-nfa-t-documento" inputmode="numeric" autocomplete="off"></div>
               <div class="nf-campo"><label for="fa-nfa-t-nome">Razão social</label><input id="fa-nfa-t-nome" autocomplete="off" maxlength="60"></div>
               <div class="nf-campo"><label for="fa-nfa-t-ie">Inscrição estadual</label><input id="fa-nfa-t-ie" autocomplete="off" maxlength="20" placeholder="ou ISENTO"></div>
               <div class="nf-campo"><label for="fa-nfa-t-endereco">Endereço</label><input id="fa-nfa-t-endereco" autocomplete="off" maxlength="60"></div>
@@ -763,7 +763,7 @@
           </div>
           <form id="fa-form-guias-contato-rapido" class="nf-form nf-confirmar" novalidate hidden>
             <p id="fa-guias-cr-titulo">Criar contato</p>
-            <div class="nf-campo"><label for="fa-guias-cr-doc">CNPJ/CPF</label><input id="fa-guias-cr-doc" inputmode="numeric" maxlength="18"></div>
+            <div class="nf-campo"><label for="fa-guias-cr-doc">CNPJ/CPF</label><input id="fa-guias-cr-doc" inputmode="numeric"></div>
             <div class="nf-campo"><label for="fa-guias-cr-nome">Nome do cliente</label><input id="fa-guias-cr-nome" maxlength="200"></div>
             <div class="nf-campo"><label for="fa-guias-cr-whatsapp">WhatsApp</label><input id="fa-guias-cr-whatsapp" inputmode="tel" placeholder="(11) 98765-4321"></div>
             <div class="nf-campo"><label for="fa-guias-cr-email">E-mail</label><input id="fa-guias-cr-email" type="email" autocomplete="off"></div>
@@ -821,7 +821,7 @@
           <form id="fa-form-guias-contato" class="nf-form nf-confirmar" novalidate hidden>
             <p id="fa-guias-ct-titulo">Cliente</p>
             <input type="hidden" id="fa-guias-ct-id">
-            <div class="nf-campo"><label for="fa-guias-ct-doc">CNPJ/CPF</label><input id="fa-guias-ct-doc" inputmode="numeric" maxlength="18"></div>
+            <div class="nf-campo"><label for="fa-guias-ct-doc">CNPJ/CPF</label><input id="fa-guias-ct-doc" inputmode="numeric"></div>
             <div class="nf-campo"><label for="fa-guias-ct-nome">Nome</label><input id="fa-guias-ct-nome" maxlength="200"></div>
             <div class="nf-campo"><label for="fa-guias-ct-whatsapp">WhatsApps (separe com |)</label><input id="fa-guias-ct-whatsapp" inputmode="tel"></div>
             <div class="nf-campo"><label for="fa-guias-ct-email">E-mails (separe com |)</label><input id="fa-guias-ct-email" autocomplete="off"></div>

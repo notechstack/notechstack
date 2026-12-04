@@ -215,6 +215,7 @@
         '<td><input class="nf-linha-digitavel" data-campo="linha_digitavel" aria-label="Linha digitável" inputmode="numeric" value="' + nf.esc(g.linha_digitavel || '') + '"' + dis + '></td>' +
         '<td class="nf-acoes-linha">' + (editavel ? '<button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-guia-salvar>Salvar</button><button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-guia-cancelar>Descartar</button>' : '') + '</td></tr>';
     }).join('');
+    $('fa-guias-conf-linhas').querySelectorAll('input[data-campo="documento"]').forEach(function (el) { nf.ligarDocumento(el, 'documento'); });
     $('fa-guias-conf-resumo').textContent = st.guias.length + ' guias no lote: ' + cont.verde + ' verdes, ' + cont.amarelo + ' amarelas, ' + cont.vermelho + ' vermelhas' + (cont.outras ? ', ' + cont.outras + ' já agendadas ou enviadas' : '') + '.';
     atualizarDisparo();
   }
@@ -648,6 +649,8 @@
   });
   $('fa-guias-conf-linhas').addEventListener('change', function (ev) { if (ev.target.hasAttribute && ev.target.hasAttribute('data-guia-marcar')) atualizarDisparo(); });
   $('fa-form-guias-contato-rapido').addEventListener('submit', criarRapido);
+  nf.ligarDocumento($('fa-guias-cr-doc'), 'documento');
+  nf.ligarDocumento($('fa-guias-ct-doc'), 'documento');
   $('fa-guias-cr-cancelar').addEventListener('click', function () { $('fa-form-guias-contato-rapido').hidden = true; });
   document.querySelectorAll('input[name="fa-guias-quando"]').forEach(function (r) {
     r.addEventListener('change', function () { $('fa-guias-agendar').disabled = document.querySelector('input[name="fa-guias-quando"]:checked').value !== 'agendar'; });

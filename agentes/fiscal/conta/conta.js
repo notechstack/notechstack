@@ -7,6 +7,7 @@
   if (!nf || !document.getElementById('fa-painel')) return;
   var $ = nf.$;
   var GENERICO = 'Não deu para concluir agora. Tente de novo em alguns minutos.';
+  var MSG_CNPJ_NAO_ENCONTRADO = 'Não encontramos este CNPJ na Receita Federal. Se os números estão certos, tente de novo em alguns minutos: a consulta pública às vezes demora a ter empresas novas.';
   var CERT = {
     CERT_SENHA_INVALIDA: 'Senha incorreta',
     CERT_VENCIDO: 'Certificado vencido',
@@ -1112,7 +1113,8 @@
     var cnpj = nf.digitos($('fa-add-cnpj').value);
     nf.erroCampo('fa-add-cnpj', '');
     nf.aviso($('fa-aviso-adicionar'), '');
-    if (!nf.cnpjValido(cnpj)) { nf.erroCampo('fa-add-cnpj', 'CNPJ inválido. Confira os 14 números.'); return; }
+    var erroCnpj = nf.erroCnpj(cnpj);
+    if (erroCnpj) { nf.erroCampo('fa-add-cnpj', erroCnpj); return; }
     if (!$('fa-add-regime').hidden && !regimeAdd()) { nf.erroCampo('fa-add-regime', 'Escolha Lucro Presumido ou Lucro Real.'); return; }
     var erroRet = retAdd.validar();
     if (erroRet) { $(erroRet).focus(); return; }
@@ -1157,6 +1159,8 @@
         return;
       }
       if (r.codigo === 'REGIME_A_DECLARAR') { mostrarRegimeAdd(true); nf.erroCampo('fa-add-regime', r.mensagem || 'Escolha o regime.'); return; }
+      // O CNPJ é válido, mas a consulta à Receita não o achou: não é erro de digitação garantido, pode ser a base pública.
+      if (r.codigo === 'CNPJ_NAO_ENCONTRADO') { nf.erroCampo('fa-add-cnpj', MSG_CNPJ_NAO_ENCONTRADO); return; }
       if (r.dados && r.dados.campo === 'cnpj') { nf.erroCampo('fa-add-cnpj', r.mensagem || 'Confira o CNPJ.'); return; }
       nf.aviso($('fa-aviso-adicionar'), nf.esc(r.mensagem || GENERICO), 'erro');
     });
@@ -1510,7 +1514,7 @@
       else if (!/^[A-Z]{2}$/.test(corpo.ext_pais) || corpo.ext_pais === 'BR') erro('exterior', 'Informe o país do cliente pelo código de 2 letras (por exemplo US), diferente de BR.');
       if (nf.texto(corpo.email) && !nf.emailValido(nf.texto(corpo.email))) erro('email', 'E-mail inválido. Confira ou deixe em branco.');
     } else if (!corpo.tomador_nao_informado) {
-      if (!nf.documentoValido(corpo.documento)) erro('documento', 'CPF ou CNPJ inválido. Confira os números. Para consumidor que não se identifica, marque "Tomador não informado".');
+      if (!nf.documentoValido(corpo.documento)) erro('documento', nf.erroDocumento(corpo.documento) + ' Para consumidor que não se identifica, marque "Tomador não informado".');
       if (!nf.texto(corpo.nome)) erro('nome', 'Informe o nome do cliente.');
       if (nf.texto(corpo.email) && !nf.emailValido(nf.texto(corpo.email))) erro('email', 'E-mail inválido. Confira ou deixe em branco.');
     }
@@ -1800,6 +1804,9 @@
   $('fa-abrir-adicionar').addEventListener('click', abrirAdicionar);
   $('fa-adicionar-cancelar').addEventListener('click', abrirAdicionar);
   $('fa-form-adicionar').addEventListener('submit', adicionarEmpresa);
+  // Máscara de CNPJ e de CPF/CNPJ: digitado ou colado em qualquer formato (com espaço, tab, NBSP ou caractere invisível).
+  nf.ligarDocumento($('fa-add-cnpj'), 'cnpj');
+  nf.ligarDocumento($('fa-av-documento'), 'documento');
   $('fa-filtro-empresa').addEventListener('input', function () {
     ec.filtro = this.value;
     var x = escritorio();
