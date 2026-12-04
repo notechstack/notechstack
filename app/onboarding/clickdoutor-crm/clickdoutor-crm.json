@@ -1,0 +1,325 @@
+{
+  "client": {
+    "name": "Click Doutor",
+    "slug": "click-doutor",
+    "login_email": null
+  },
+  "project": {
+    "name": "Click Doutor CRM",
+    "niche": "CRM de disparos e conversão de leads",
+    "lead_status": "JANELA_DE_DECISAO",
+    "project_status": "EM_REVISAO_CLIENTE",
+    "access_status": null,
+    "modules": {
+      "como_funciona": "ativo",
+      "prototipo": "ativo",
+      "etapas": "ativo",
+      "editor": "bloqueado",
+      "versoes": "bloqueado",
+      "marca": "bloqueado"
+    }
+  },
+  "source": {
+    "estudo": ".design/clickdoutor-crm.md (repo notechstack, 04/12/2026)",
+    "decisao_pacotes": "Bot-vault 05-Núcleo/context/decisões/click-doutor-crm-tres-pacotes.md",
+    "prototipo": "app/public/prototipos/clickdoutor-crm/"
+  },
+  "roadmap": {
+    "stack": {
+      "architecture": {
+        "title": "A tecnologia do seu CRM.",
+        "description": "Um aplicativo web só seu, ligado à API oficial do WhatsApp. Toda mensagem passa por uma fila com teto diário por número: é ela que protege seus números de bloqueio.",
+        "inputs": [
+          {
+            "id": "contatos",
+            "brand": "",
+            "title": "Seus contatos",
+            "tool": "Planilha (Excel ou CSV)",
+            "detail": "Importação sem duplicar: une pelo telefone",
+            "href": "https://support.microsoft.com/pt-br/excel"
+          },
+          {
+            "id": "whatsapp",
+            "brand": "whatsapp",
+            "title": "Números de WhatsApp",
+            "tool": "API oficial (Cloud API)",
+            "detail": "Conectados pelo cadastro da Meta; o app no celular continua · previsto",
+            "href": "https://business.whatsapp.com/products/business-platform"
+          },
+          {
+            "id": "email",
+            "brand": "resend",
+            "title": "E-mail",
+            "tool": "Resend",
+            "detail": "Disparo junto com o WhatsApp, no seu domínio · Pacotes 2 e 3",
+            "href": "https://resend.com"
+          }
+        ],
+        "core": {
+          "id": "core",
+          "brand": "no",
+          "title": "Seu CRM, feito pela nó",
+          "tool": "Vercel",
+          "detail": "Aplicativo web em React e TypeScript, em conta sua · previsto",
+          "href": "https://vercel.com"
+        },
+        "services": [
+          {
+            "id": "banco",
+            "brand": "supabase",
+            "title": "Banco e fila de envio",
+            "tool": "Supabase",
+            "detail": "Contatos, conversas, Kanban e teto diário por número · em conta sua",
+            "href": "https://supabase.com"
+          },
+          {
+            "id": "modelos",
+            "brand": "meta",
+            "title": "Modelos e qualidade",
+            "tool": "Meta Business",
+            "detail": "Modelos aprovados pela Meta e saúde de cada número",
+            "href": "https://business.facebook.com"
+          }
+        ],
+        "caption": "O protótipo é o Pacote 2 com dados de exemplo: nada é enviado de verdade. Nenhum serviço está ligado ainda."
+      }
+    },
+    "costs": [],
+    "next_steps": {
+      "presentation": {
+        "phase_mode": "source",
+        "review_label": "Proposta em análise",
+        "review_description": "Três pacotes propostos; nenhum escolhido ainda.",
+        "prototype_title": "Navegue pelo seu CRM de disparos.",
+        "editor_lock_reason": "O Editor fica bloqueado até a escolha do pacote. Navegue pelo protótipo e mande suas observações pelo WhatsApp da nó.",
+        "hero_title": "Seu CRM de disparos, pronto para aprovação.",
+        "hero_description": "Explore o protótipo, veja como o CRM protege seus números e compare os três pacotes.",
+        "infrastructure_title": "Três pacotes. Escolha o tamanho do próximo passo.",
+        "scope_options": [
+          {
+            "label": "Essencial",
+            "badge": "Pacote 1",
+            "price": "R$ 3.000",
+            "tagline": "Para sair do envio à mão com um número.",
+            "selected": false,
+            "features": [
+              "Um número de WhatsApp, conectado pela nó.",
+              "Contatos por planilha e Kanban com o estágio de cada lead.",
+              "Disparo por modelo aprovado, com teto diário que protege o número.",
+              "Entrega em até 15 dias úteis. Suporte de 3 meses opcional, por R$ 1.000."
+            ],
+            "cta_label": "Quero o Pacote 1",
+            "cta_href": "https://wa.me/5511939289413?text=Ol%C3%A1!%20Vi%20a%20proposta%20do%20Click%20Doutor%20CRM%20no%20painel%20da%20n%C3%B3%20e%20quero%20seguir%20com%20o%20Pacote%201%20%E2%80%94%20Essencial%20(R%24%203.000)."
+          },
+          {
+            "label": "Completo",
+            "badge": "Pacote 2",
+            "price": "R$ 5.000",
+            "price_note": "de R$ 6.000 · R$ 1.000 de desconto",
+            "tagline": "O que você pediu: é o pacote do protótipo.",
+            "selected": false,
+            "features": [
+              "Até 5 números, cadastrados por você no painel.",
+              "Aquecimento automático e rodízio por dia da semana, com pausa do número em risco.",
+              "Todas as conversas numa caixa de entrada; WhatsApp e e-mail no mesmo disparo.",
+              "Entrega em até 25 dias úteis. Suporte de 3 meses opcional, por R$ 1.000."
+            ],
+            "cta_label": "Quero o Pacote 2",
+            "cta_href": "https://wa.me/5511939289413?text=Ol%C3%A1!%20Vi%20a%20proposta%20do%20Click%20Doutor%20CRM%20no%20painel%20da%20n%C3%B3%20e%20quero%20seguir%20com%20o%20Pacote%202%20%E2%80%94%20Completo%20(R%24%205.000)."
+          },
+          {
+            "label": "Avançado",
+            "badge": "Pacote 3",
+            "price": "R$ 9.000",
+            "tagline": "Para quando você tiver equipe e mais volume.",
+            "selected": false,
+            "features": [
+              "Números sem limite fixo e vários usuários, com permissão.",
+              "Sequências automáticas de vários passos e mudança automática de estágio.",
+              "Respostas sugeridas por IA, formulário de captação e relatório de conversão.",
+              "Entrega em até 30 dias úteis. Suporte de 3 meses opcional, por R$ 1.000."
+            ],
+            "cta_label": "Quero o Pacote 3",
+            "cta_href": "https://wa.me/5511939289413?text=Ol%C3%A1!%20Vi%20a%20proposta%20do%20Click%20Doutor%20CRM%20no%20painel%20da%20n%C3%B3%20e%20quero%20seguir%20com%20o%20Pacote%203%20%E2%80%94%20Avan%C3%A7ado%20(R%24%209.000)."
+          }
+        ],
+        "scope_note": "Nenhum pacote foi escolhido ainda. Valores da proposta de 04/12/2026. Mensagens da Meta, Supabase, Resend e hospedagem ficam fora do valor e são pagos direto por você.",
+        "hide_project_navigation": true
+      },
+      "task_details": {}
+    },
+    "references": [
+      "Estudo do problema: disparo manual em três números, bloqueios e leads sem estágio",
+      "Limites do WhatsApp oficial: teto por portfólio (250 → 2.000 com a verificação da empresa)",
+      "Aquecimento por rampa de teto diário e rodízio por dia da semana, dentro dos termos da Meta",
+      "Protótipo navegável do Pacote 2 · Completo"
+    ],
+    "tiers": {},
+    "preferred_tier": null,
+    "prototype_url": "/prototipos/clickdoutor-crm/index.html"
+  },
+  "tasks": [
+    {
+      "source_id": "p0-1",
+      "title": "Entendimento do problema",
+      "phase": "Fase 0 · Proposta",
+      "status": "concluido",
+      "note": "Disparo à mão em três números, bloqueios e leads sem estágio.",
+      "week": null,
+      "position": 0
+    },
+    {
+      "source_id": "p0-2",
+      "title": "Estudo dos limites do WhatsApp oficial",
+      "phase": "Fase 0 · Proposta",
+      "status": "concluido",
+      "note": "Teto diário, aquecimento e rodízio dentro das regras da Meta.",
+      "week": null,
+      "position": 1
+    },
+    {
+      "source_id": "p0-3",
+      "title": "Proposta com três pacotes",
+      "phase": "Fase 0 · Proposta",
+      "status": "concluido",
+      "note": "Essencial, Completo e Avançado.",
+      "week": null,
+      "position": 2
+    },
+    {
+      "source_id": "p0-4",
+      "title": "Protótipo navegável do Pacote 2",
+      "phase": "Fase 0 · Proposta",
+      "status": "concluido",
+      "note": "Disponível na aba Protótipo.",
+      "week": null,
+      "position": 3
+    },
+    {
+      "source_id": "p0-5",
+      "title": "Escolha do pacote",
+      "phase": "Fase 0 · Proposta",
+      "status": "a_fazer",
+      "note": "Define o escopo das próximas fases.",
+      "week": null,
+      "position": 4
+    },
+    {
+      "source_id": "p1-1",
+      "title": "Números no gerenciador de negócios da Meta",
+      "phase": "Fase 1 · Conta Meta e números",
+      "status": "a_fazer",
+      "note": "Feito por você, com orientação da nó.",
+      "week": null,
+      "position": 5
+    },
+    {
+      "source_id": "p1-2",
+      "title": "Titular da conta e da base de leads",
+      "phase": "Fase 1 · Conta Meta e números",
+      "status": "a_fazer",
+      "note": "Define em nome de quem fica a conta da Meta.",
+      "week": null,
+      "position": 6
+    },
+    {
+      "source_id": "p1-3",
+      "title": "Verificação da empresa na Meta",
+      "phase": "Fase 1 · Conta Meta e números",
+      "status": "a_fazer",
+      "note": "Libera o limite de 2.000 contatos por dia.",
+      "week": null,
+      "position": 7
+    },
+    {
+      "source_id": "p1-4",
+      "title": "Conexão dos números ao CRM",
+      "phase": "Fase 1 · Conta Meta e números",
+      "status": "a_fazer",
+      "note": "Pelo cadastro da Meta; o app no celular continua.",
+      "week": null,
+      "position": 8
+    },
+    {
+      "source_id": "p2-1",
+      "title": "Contatos e Kanban de estágios",
+      "phase": "Fase 2 · Construção do CRM",
+      "status": "a_fazer",
+      "note": "Importação da planilha sem duplicar contatos.",
+      "week": null,
+      "position": 9
+    },
+    {
+      "source_id": "p2-2",
+      "title": "Números, aquecimento e rodízio",
+      "phase": "Fase 2 · Construção do CRM",
+      "status": "a_fazer",
+      "note": "Teto diário por número e pausa automática.",
+      "week": null,
+      "position": 10
+    },
+    {
+      "source_id": "p2-3",
+      "title": "Caixa de entrada com todas as conversas",
+      "phase": "Fase 2 · Construção do CRM",
+      "status": "a_fazer",
+      "note": "Inclui a trava da janela de 24 horas.",
+      "week": null,
+      "position": 11
+    },
+    {
+      "source_id": "p2-4",
+      "title": "Disparos por WhatsApp e e-mail",
+      "phase": "Fase 2 · Construção do CRM",
+      "status": "a_fazer",
+      "note": "Conforme o pacote escolhido.",
+      "week": null,
+      "position": 12
+    },
+    {
+      "source_id": "p2-5",
+      "title": "Testes com os números reais",
+      "phase": "Fase 2 · Construção do CRM",
+      "status": "a_fazer",
+      "note": "Envio, resposta e lista de quem pediu para sair.",
+      "week": null,
+      "position": 13
+    },
+    {
+      "source_id": "p3-1",
+      "title": "Primeiro disparo pela fila",
+      "phase": "Fase 3 · Ativação",
+      "status": "a_fazer",
+      "note": "Acompanhado pela nó.",
+      "week": null,
+      "position": 14
+    },
+    {
+      "source_id": "p3-2",
+      "title": "Qualidade dos números na primeira semana",
+      "phase": "Fase 3 · Ativação",
+      "status": "a_fazer",
+      "note": "Sinal de que a proteção está funcionando.",
+      "week": null,
+      "position": 15
+    },
+    {
+      "source_id": "p3-3",
+      "title": "Revisão do primeiro mês",
+      "phase": "Fase 3 · Ativação",
+      "status": "a_fazer",
+      "note": "Volume, respostas e saúde dos números.",
+      "week": null,
+      "position": 16
+    },
+    {
+      "source_id": "p3-4",
+      "title": "Início do suporte opcional",
+      "phase": "Fase 3 · Ativação",
+      "status": "a_fazer",
+      "note": "3 meses, se contratado.",
+      "week": null,
+      "position": 17
+    }
+  ]
+}
