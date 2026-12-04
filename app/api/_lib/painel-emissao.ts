@@ -56,12 +56,13 @@ import {
   notasIguaisDoMes,
   reaisDeCentavos,
   textoDasCompetencias,
+  textosDoCep,
   tipoDaPlanilha,
   type Empresa,
   type LoteLido,
 } from './agente/lote.js'
 import { normalizarEmail } from './agente/normalizacao.js'
-import { MAX_NOME_DO_MODELO, nomeDoModelo, previaDoCliente, salvarClienteDoPainel, type ClienteSalvo } from './agente/modelos-cliente.js'
+import { enderecoDoModelo, MAX_NOME_DO_MODELO, nomeDoModelo, previaDoCliente, salvarClienteDoPainel, type ClienteSalvo } from './agente/modelos-cliente.js'
 import { payloadDaNota } from './agente/notas.js'
 import { competenciaBr, lerCompetencia } from './competencia.js'
 import { lerInfoComplementar } from './info-complementar.js'
@@ -91,7 +92,16 @@ import {
   type Retencao,
   type RetencaoDoPedido,
 } from './retencao.js'
-import { AVISO_SEM_ENDERECO, lerEnderecoEscrito, registrarSemEndereco, resolverEnderecoDoTomador } from './endereco-tomador.js'
+import type { ConsultaCep } from './cep-tomador.js'
+import {
+  AVISO_SEM_ENDERECO,
+  enderecoSalvoDoCliente,
+  gravarEnderecoNoCliente,
+  lerEnderecoEscrito,
+  registrarSemEndereco,
+  resolverEnderecoDoTomador,
+  type EnderecoResolvido,
+} from './endereco-tomador.js'
 
 export type PainelEmissaoDeps = {
   /** Conexão como `nofiscal_service`, a mesma do agente. */
@@ -101,6 +111,8 @@ export type PainelEmissaoDeps = {
   catalogo?: CatalogoDeServicos
   /** Endereço do tomador com CNPJ na Receita (toda nota, endereco-tomador.ts); sem ela, nota com ISS retido não sai. */
   enderecos?: EnderecoDoTomador | null
+  /** Conferência do CEP do tomador nos Correios (cep-tomador.ts, E0240). Sem ela, só a faixa da UF. */
+  cep?: ConsultaCep | null
   now?: () => Date
   /** Teste do webhook da aba API (parceiro/painel-integracao.ts). Padrão: o fetch global. */
   fetch?: FetchLike
@@ -534,6 +546,8 @@ export async function handlePainelEmissao(request: Request, deps: PainelEmissaoD
         return await avulsa(ctx, b, false)
       case 'avulsa_emitir':
         return await avulsa(ctx, b, true)
+      case 'nota_corrigir_endereco':
+        return await corrigirEnderecoDaNota(ctx, b)
       case 'lote_confirmar':
         return await loteConfirmar(ctx, b)
       case 'lote_descartar':
@@ -607,15 +621,16 @@ async function modelos(ctx: Contexto, b: Record<string, unknown>): Promise<Respo
  * O endereço salvo no modelo (`tomador_endereco`, o formato da importação) nos campos do formulário, com a cidade como
  * "Campinas/SP"; incompleto (sem CEP, rua, bairro ou município) = `null`, e o formulário fica em branco.
  */
-export function enderecoDoFormulario(e: Record<string, string | null> | null) {
-  if (!e || !e.cep || !e.logradouro || !e.bairro || !e.codigo_municipio) return null
+export function enderecoDoFormulario(e: Record<string, unknown> | null) {
+  const t = (v: unknown) => (typeof v === 'string' ? v : '')
+  if (!e || !t(e.cep) || !t(e.logradouro) || !t(e.bairro) || !t(e.codigo_municipio)) return null
   return {
-    cep: e.cep,
-    logradouro: e.logradouro,
-    numero: e.numero ?? '',
-    complemento: e.complemento ?? '',
-    bairro: e.bairro,
-    municipio: rotuloMunicipio(e.codigo_municipio),
+    cep: t(e.cep),
+    logradouro: t(e.logradouro),
+    numero: t(e.numero),
+    complemento: t(e.complemento),
+    bairro: t(e.bairro),
+    municipio: rotuloMunicipio(t(e.codigo_municipio)),
   }
 }
 
@@ -659,10 +674,17 @@ async function avulsa(ctx: Contexto, b: Record<string, unknown>, emitir: boolean
   if (!resolvida.ok) {
     return errorResponse('VALIDATION_FAILED', `${motivoDaRetencao(resolvida.problema)}.`, { campo: CAMPO_DA_RETENCAO[resolvida.problema] ?? 'retencao' })
   }
-  // Endereço do tomador: o informado, senão o da Receita (CNPJ). Sem ele, só o ISS retido trava (E0237).
-  const achado = pedido.tomadorNaoInformado || pedido.exterior
+  // Endereço do tomador: o informado, senão o corrigido e guardado no cliente salvo, senão o da Receita (CNPJ); o CEP
+  // é conferido nos Correios (E0240). Sem endereço, só o ISS retido trava (E0237).
+  const achado: EnderecoResolvido = pedido.tomadorNaoInformado || pedido.exterior
     ? { endereco: null, consultaFalhou: false, origem: null }
-    : await resolverEnderecoDoTomador({ documento: pedido.documento, informado: pedido.endereco ?? null, consulta: ctx.deps.enderecos })
+    : await resolverEnderecoDoTomador({
+        documento: pedido.documento,
+        informado: pedido.endereco ?? null,
+        salvo: pedido.endereco ? null : await enderecoSalvoDoCliente(ctx.db, emp.id, pedido.documento),
+        consulta: ctx.deps.enderecos,
+        cep: ctx.deps.cep,
+      })
   const endereco = achado.endereco
   if (resolvida.retencao?.iss && !endereco) return errorResponse('VALIDATION_FAILED', `${motivoDaRetencao('ENDERECO_TOMADOR')}.`, { campo: 'retencao' })
   if (emitir && achado.consultaFalhou) registrarSemEndereco('painel', { tenant_id: emp.id })
@@ -693,6 +715,12 @@ async function avulsa(ctx: Contexto, b: Record<string, unknown>, emitir: boolean
       } catch (error) {
         logEvent('nofiscal.painel_cliente_nao_salvo', { tenant_id: emp.id, error_name: error instanceof Error ? error.name : 'unknown' })
       }
+    } else if (pedido.endereco && !pedido.tomadorNaoInformado && !pedido.exterior) {
+      // Endereço escrito ou corrigido no painel (E0240): fica no cliente salvo com este documento, se houver, para as
+      // próximas notas (painel, WhatsApp e planilha). Sem cliente salvo, nada é criado.
+      await gravarEnderecoNoCliente(ctx.db, { tenantId: emp.id, documento: pedido.documento, endereco: pedido.endereco, agora: ctx.agora }).catch(
+        (error: unknown) => logEvent('nofiscal.painel_endereco_nao_salvo', { tenant_id: emp.id, error_name: error instanceof Error ? error.name : 'unknown' }),
+      )
     }
     return json(200, {
       invoice_id: nota.id,
@@ -717,6 +745,7 @@ async function avulsa(ctx: Contexto, b: Record<string, unknown>, emitir: boolean
   } else if (!pedido.email) avisos.push('Sem e-mail, o cliente não recebe a nota por e-mail. Ela fica em Relatórios.')
   if (pedido.salvarCliente) avisos.push(await previaDoCliente(ctx.db, emp.id, pedido.documento, pedido.salvarCliente.nome))
   if (achado.consultaFalhou) avisos.push(AVISO_SEM_ENDERECO)
+  if (achado.avisoCep) avisos.push(achado.avisoCep)
   if (pedido.locacao) avisos.push(...avisosDaLocacao(pedido.codigo, emp.regime ?? null))
 
   const nomeDoServico = ctx.deps.catalogo ? await ctx.deps.catalogo.descricao(pedido.codigo).catch(() => null) : null
@@ -749,10 +778,80 @@ async function avulsa(ctx: Contexto, b: Record<string, unknown>, emitir: boolean
       retencao: visaoDaRetencao(pedido.valor, resolvida.retencao),
       endereco_tomador: endereco,
       endereco_origem: achado.origem,
+      // Os campos do formulário com este endereço, para o botão *Corrigir endereço* do resumo.
+      endereco_formulario: endereco ? enderecoDoFormulario(enderecoDoModelo(endereco)) : null,
+      // CEP conferido nos Correios: o da Receita trocado pelo da rua, ou o aviso de que a Sefin deve recusar.
+      cep_ajustado: achado.ajusteCep ?? null,
+      cep_suspeito: Boolean(achado.avisoCep && !achado.ajusteCep),
     },
     bloqueio: bloqueio ? { codigo: bloqueio, motivo } : null,
     avisos,
   })
+}
+
+/** `external_id` da nota reenviada depois de recusa E0240: `reemissao:<id da recusada>` (uma por recusada). */
+export const REEMISSAO = 'reemissao:'
+
+/**
+ * Relatórios → nota recusada com E0240 → *Corrigir endereço* (02/12/2026): a mesma nota, com o endereço do tomador
+ * escrito no painel, vai de novo para a Sefin como nota nova (`reemissao:<id>`, idempotente). O endereço fica no
+ * cliente salvo com este documento. CEP que os Correios dizem não ser da cidade: devolve o aviso sem emitir; com
+ * `confirmar_cep: true`, emite assim mesmo.
+ */
+async function corrigirEnderecoDaNota(ctx: Contexto, b: Record<string, unknown>): Promise<Response> {
+  const id = texto(b.invoice_id)
+  if (!UUID.test(id)) return errorResponse('VALIDATION_FAILED', 'nota inválida', { campo: 'invoice_id' })
+  const ids = ctx.empresas.map((e) => e.id)
+  const { rows } = await ctx.db.query<{ tenant_id: string; status: string; last_error_code: string | null; payload: Record<string, unknown> }>(
+    `select tenant_id, status, last_error_code, payload from nofiscal.fiscal_invoices where id = $1 and tenant_id = any($2::uuid[])`,
+    [id, ids],
+  )
+  const recusada = rows[0]
+  if (!recusada) return errorResponse('NOT_FOUND', 'Nota não encontrada.')
+  const tomador = (recusada.payload.tomador ?? null) as Record<string, unknown> | null
+  const documento = typeof tomador?.cnpj === 'string' ? tomador.cnpj : typeof tomador?.cpf === 'string' ? tomador.cpf : null
+  if (recusada.status !== 'rejected' || !tomador || !documento) {
+    return errorResponse('VALIDATION_FAILED', 'Só a nota recusada, com cliente com CPF ou CNPJ, pode ser reemitida com outro endereço.')
+  }
+  const empresa = ctx.empresas.find((e) => e.id === recusada.tenant_id) as Empresa
+  if (!empresa.active) return errorResponse('VALIDATION_FAILED', `${empresa.razao_social} está desativada.`, { campo: 'tenant_id' })
+  const lido = lerEnderecoEscrito({
+    cep: b.tomador_cep,
+    logradouro: b.tomador_logradouro,
+    numero: b.tomador_numero,
+    complemento: b.tomador_complemento,
+    bairro: b.tomador_bairro,
+    municipio: b.tomador_municipio,
+  })
+  if (!lido.ok || !lido.endereco) {
+    return errorResponse('VALIDATION_FAILED', `Endereço do cliente: ${lido.ok ? 'preencha CEP, rua, bairro e cidade' : lido.erro}.`, { campo: 'endereco' })
+  }
+  const endereco = lido.endereco
+  const bloqueio = await bloqueioDe(ctx.db, empresa.id)
+  if (bloqueio) return errorResponse('EMISSAO_BLOQUEADA', `Não dá para emitir: ${motivoDoProblema(bloqueio, { empresa: empresa.razao_social })}.`, { bloqueio })
+  if (b.confirmar_cep !== true) {
+    const conferido = await resolverEnderecoDoTomador({ documento, informado: endereco, cep: ctx.deps.cep })
+    if (conferido.avisoCep) return json(200, { conferir_cep: conferido.avisoCep })
+  }
+  const payload = { ...recusada.payload, tomador: { ...tomador, endereco } }
+  const nota = await ctx.db.transaction(async (tx) => {
+    const criada = await createOrGetInvoice(tx, empresa.id, { external_id: `${REEMISSAO}${id}`, payload: payload as unknown as InvoicePayload })
+    // O pedido do WhatsApp reaberto para o CEP desta nota (entregas.ts) fecha: a nota já foi reenviada por aqui.
+    await tx.query(
+      `update nofiscal.fiscal_requests set status = 'rejected_by_user', etapa = null, updated_at = $2
+        where invoice_id = $1 and status = 'awaiting_confirmation'`,
+      [id, ctx.agora],
+    )
+    return criada
+  })
+  logEvent('nofiscal.painel_reemissao_endereco', { tenant_id: empresa.id, invoice_id: nota.id, recusada_id: id })
+  let clientes: string[] = []
+  try {
+    clientes = await gravarEnderecoNoCliente(ctx.db, { tenantId: empresa.id, documento, endereco, agora: ctx.agora })
+  } catch (error) {
+    logEvent('nofiscal.painel_endereco_nao_salvo', { tenant_id: empresa.id, error_name: error instanceof Error ? error.name : 'unknown' })
+  }
+  return json(200, { invoice_id: nota.id, status: nota.status, clientes_atualizados: clientes })
 }
 
 /** Planilha do painel: a mesma leitura e validação do WhatsApp (`lerLoteDaPlanilha`), sem telefone. */
@@ -779,6 +878,7 @@ async function loteLer(ctx: Contexto, request: Request): Promise<Response> {
     tipo,
     agora: ctx.agora,
     consulta: ctx.deps.enderecos ?? null,
+    cep: ctx.deps.cep ?? null,
     catalogo: ctx.deps.catalogo ?? null,
   })
   if (!lido.ok) {
@@ -826,6 +926,8 @@ export function resumoDoLote(lido: LoteLido) {
     sem_endereco: prontas.filter((i) => i.semEndereco).map((i) => i.linha),
     /** "Competência: 11/2026 (69 notas)." quando alguma nota sai com competência diferente do mês da emissão. */
     competencias: textoDasCompetencias(prontas),
+    /** CEP do cliente conferido nos Correios (E0240): linhas com o CEP da Receita ajustado e linhas a conferir. */
+    avisos_cep: textosDoCep(prontas),
     resumo_texto: lido.resumo,
   }
 }

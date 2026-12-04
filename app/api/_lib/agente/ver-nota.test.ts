@@ -133,10 +133,13 @@ describe('ver uma nota pelo WhatsApp', () => {
     const a = agente()
 
     // Número único: o PDF, com a linha da nota na legenda, e a entrega registrada.
-    const [n1] = await a.texto(pro.ownerPhone, 'nota 1')
+    const [n1, x1] = await a.texto(pro.ownerPhone, 'nota 1')
     expect(ehPdf(n1)).toBe(true)
     expect(n1.texto).toBe('Nota 1 · Maria Silva · R$ 100,00')
     expect(n1.anexo?.nome).toBe('nfse-1.pdf')
+    // O XML vem logo depois (Robson, 02/12/2026), como texto com o nome .xml (a Cloud API não aceita application/xml).
+    expect(x1.texto).toBe('XML da NFS-e nº 1')
+    expect(x1.anexo).toMatchObject({ nome: 'nfse-1.xml', tipo: 'text/plain' })
     expect(await entregasDe(pro.tenant.id)).toContainEqual({ canal: 'whatsapp', papel: 'dono', destino: pro.ownerPhone, status: 'enviado' })
 
     // Número inexistente: não é busca, segue para os pedidos ("nota 99" = pedido de R$ 99), sem PDF.

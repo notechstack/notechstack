@@ -13,7 +13,7 @@ import { saiuComRetentativa } from './canais.js'
 import { responder, semAcento, type Contexto } from './conversa.js'
 import { formatarDocumento, formatarReais } from './documentos.js'
 import { blocos, topicos } from './formato.js'
-import { registrarEntrega } from './entregas.js'
+import { registrarEntrega, xmlParaWhatsApp } from './entregas.js'
 import { planoDeEscritorio } from './planos.js'
 import { dataBr, limitesDoMes, partesLocais } from './tempo.js'
 
@@ -104,14 +104,23 @@ async function mandarNota(ctx: Contexto, nota: NotaAchada, escritorio: boolean):
       logEvent('agente.pdf_falhou', { invoice_id: nota.id, error_name: error instanceof Error ? error.name : 'unknown' })
     }
   }
+  const whatsapp = ctx.whatsappBruto ?? ctx.whatsapp
+  // O XML vai junto, também quando o PDF não sai (Robson, Bragantina, 02/12/2026: os clientes perdem a nota).
+  const xml = rows[0]?.xml_nfse ? xmlParaWhatsApp(nota.numero, rows[0].xml_nfse) : null
+  const mandarXml = async () => {
+    if (!xml) return
+    await saiuComRetentativa('whatsapp', () => whatsapp.enviarDocumento(ctx.para, xml.anexo, xml.legenda))
+    ctx.enviadas++
+  }
   if (!pdf) {
     await responder(ctx, `${legenda}\nNão consegui gerar o PDF agora. Ele também fica em Minha conta → Relatórios: ${ctx.links.conta}#relatorios`)
+    await mandarXml()
     return
   }
-  const whatsapp = ctx.whatsappBruto ?? ctx.whatsapp
   const anexo = { nome: `nfse-${nota.numero}.pdf`, tipo: 'application/pdf', conteudo: pdf }
   const enviado = await saiuComRetentativa('whatsapp', () => whatsapp.enviarDocumento(ctx.para, anexo, legenda))
   ctx.enviadas++
+  await mandarXml()
   await registrarEntrega(ctx.deps.db, {
     invoiceId: nota.id,
     canal: 'whatsapp',

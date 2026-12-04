@@ -1205,8 +1205,65 @@
       '<td class="nf-desc">' + nf.esc(n.descricao || '—') + '</td>' +
       '<td class="nf-nowrap">' + nf.esc(n.codigo_tributacao ? nf.formatarCodigo(n.codigo_tributacao) : '—') + '</td>' +
       '<td class="nf-num nf-nowrap">' + nf.esc(valorTexto(n.valor)) + '</td>' +
-      '<td>' + pill(SITUACAO_NOTA[n.situacao] || [n.situacao || '—', '']) + (n.motivo ? '<small class="nf-sub">' + nf.esc(n.motivo) + '</small>' : '') + '</td>' +
+      '<td>' + pill(SITUACAO_NOTA[n.situacao] || [n.situacao || '—', '']) + (n.motivo ? '<small class="nf-sub">' + nf.esc(n.motivo) + '</small>' : '') + botaoDeCorrigir(n) + '</td>' +
       '<td>' + entregas + '</td></tr>';
+  }
+  /* Recusa E0240 (CEP do cliente): *Corrigir endereço* abre o formulário acima da tabela, já preenchido. */
+  var notasParaCorrigir = {};
+  function botaoDeCorrigir(n) {
+    if (!n.corrigir_endereco) return '';
+    notasParaCorrigir[n.invoice_id] = n;
+    return ' <button type="button" class="fi-btn fi-btn--borda nf-btn-mini" data-corrigir-nota="' + nf.esc(n.invoice_id) + '">Corrigir endereço</button>';
+  }
+  var rc = { nota: null, confirmarCep: false };
+  function abrirCorrecaoDaNota(id) {
+    var n = notasParaCorrigir[id];
+    if (!n) return;
+    rc.nota = n; rc.confirmarCep = false;
+    var e = (n.corrigir_endereco && n.corrigir_endereco.formulario) || {};
+    CAMPOS_DO_ENDERECO.forEach(function (k) { $('fa-rc-' + k).value = e[k] || ''; });
+    var tom = n.tomador || {}, emp = n.empresa || {};
+    $('fa-rc-sobre').textContent = 'Nota recusada pela Sefin para ' + (tom.nome || 'o cliente') + ' (R$ ' + valorTexto(n.valor) + '), de ' + (emp.razao_social || 'sua empresa') +
+      '. O CEP que foi na nota não existe nos Correios ou não é da cidade do cliente (quase sempre o CEP antigo da Receita). Corrija e reemita: a nota vai de novo para a Sefin, e o endereço fica no cliente salvo para as próximas.';
+    $('fa-rc-reemitir').textContent = 'Reemitir a nota';
+    nf.aviso($('fa-aviso-rc'), '');
+    $('fa-rc').hidden = false;
+    $('fa-rc-cep').focus();
+  }
+  function fecharCorrecaoDaNota() {
+    $('fa-rc').hidden = true;
+    rc.nota = null; rc.confirmarCep = false;
+  }
+  function reemitirComEndereco() {
+    if (!rc.nota) return;
+    var corpo = { acao: 'nota_corrigir_endereco', invoice_id: rc.nota.invoice_id, confirmar_cep: rc.confirmarCep };
+    CAMPOS_DO_ENDERECO.forEach(function (k) { corpo['tomador_' + k] = $('fa-rc-' + k).value; });
+    var botao = $('fa-rc-reemitir');
+    nf.ocupado(botao, true, 'Reemitindo…');
+    nf.aviso($('fa-aviso-rc'), '');
+    nf.app(EMISSAO, corpo).then(function (r) {
+      nf.ocupado(botao, false);
+      if (r.status === 401) return;
+      if (r.ok && r.dados && r.dados.conferir_cep) {
+        // Os Correios dizem que o CEP não serve: mostra e deixa reemitir assim mesmo.
+        rc.confirmarCep = true;
+        botao.textContent = 'Reemitir assim mesmo';
+        nf.aviso($('fa-aviso-rc'), nf.esc(r.dados.conferir_cep), 'erro');
+        return;
+      }
+      if (r.ok) {
+        var nome = (rc.nota.tomador && rc.nota.tomador.nome) || 'o cliente';
+        var salvos = (r.dados && r.dados.clientes_atualizados) || [];
+        delete notasParaCorrigir[rc.nota.invoice_id];
+        fecharCorrecaoDaNota();
+        var texto = 'Nota de ' + nome + ' reenviada para a Sefin com o endereço corrigido. Em instantes ela aparece aqui.' +
+          (salvos.length ? ' O endereço novo ficou no cliente salvo ' + salvos.join(', ') + '.' : '');
+        // A lista é buscada de novo (a recusada perde o botão); o aviso vem depois, porque a busca limpa os avisos.
+        Promise.resolve(carregarRelatorio()).then(function () { nf.aviso($('fa-aviso-rel'), nf.esc(texto), 'ok'); });
+        return;
+      }
+      nf.aviso($('fa-aviso-rc'), nf.esc(r.mensagem || GENERICO), 'erro');
+    });
   }
   /* Totais do período e do filtro (a situação escolhida não muda os totais). */
   function desenharTotais(d) {
@@ -1553,6 +1610,9 @@
         ['Endereço' + (s.endereco_origem === 'receita' ? ' (Receita)' : ''), s.endereco_tomador ? textoDoEndereco(s.endereco_tomador) : (t.tipo === 'cnpj' ? 'Não achei na Receita agora; a nota sai sem endereço' : 'Sem endereço')],
         ['E-mail', t.email || 'Sem e-mail']
       ];
+    // Corrigir endereço (E0240): volta ao formulário com o endereço do resumo nos campos, para trocar o CEP.
+    em.enderecoDoResumo = s.endereco_formulario || null;
+    $('fa-av-corrigir-end').hidden = !em.enderecoDoResumo;
     $('fa-av-resumo-dados').innerHTML = linhas([
       ['Empresa', (emp.razao_social || '') + ' · ' + nf.formatarCnpj(emp.cnpj || '')]
     ].concat(cliente).concat([
@@ -1683,6 +1743,8 @@
     if (f.acima > 0) avisosLote.push('Franquia: com estas notas, o mês chega a ' + plural(f.no_mes + d.prontas, 'nota', 'notas') + ', ' + f.acima.toLocaleString('pt-BR') + ' acima das ' + f.limite.toLocaleString('pt-BR') + ' do seu plano. As notas saem normalmente.');
     if (d.competencias) avisosLote.push(d.competencias);
     if (semEnd.length) avisosLote.push('Sem endereço do cliente: ' + plural(semEnd.length, 'nota sai', 'notas saem') + ' sem o endereço' + (semEnd.length <= 10 ? ' (' + (semEnd.length === 1 ? 'linha ' : 'linhas ') + semEnd.join(', ') + ')' : '') + ', porque não achei o CNPJ na Receita agora. Para pôr o endereço, preencha as colunas tomador_* e envie de novo.');
+    // CEP do cliente conferido nos Correios (E0240): ajustado pela rua, ou a conferir.
+    (d.avisos_cep || []).forEach(function (a) { avisosLote.push(a); });
     nf.aviso($('fa-lote-franquia'), avisosLote.map(nf.esc).join('<br>'), 'info');
     var problemas = d.problemas || [];
     $('fa-lote-rolagem').hidden = problemas.length === 0;
@@ -1751,6 +1813,15 @@
   $('fa-av-local').addEventListener('input', function () { if (!$('fa-av-resumo').hidden) fecharResumoAvulsa(); });
   $('fa-av-emitir').addEventListener('click', emitirAvulsa);
   $('fa-av-corrigir').addEventListener('click', function () { fecharResumoAvulsa(); $('fa-av-documento').focus(); });
+  $('fa-av-corrigir-end').addEventListener('click', function () {
+    var e = em.enderecoDoResumo || {};
+    CAMPOS_DO_ENDERECO.forEach(function (k) { $('fa-av-end-' + k).value = e[k] || ''; });
+    fecharResumoAvulsa();
+    $('fa-av-end-cep').focus();
+  });
+  $('fa-rc-reemitir').addEventListener('click', reemitirComEndereco);
+  $('fa-rc-fechar').addEventListener('click', fecharCorrecaoDaNota);
+  $('fa-rc-municipio').addEventListener('focus', carregarMunicipios);
   $('fa-form-lote').addEventListener('submit', lerLote);
   $('fa-lote-confirmar').addEventListener('click', confirmarLote);
   $('fa-lote-descartar').addEventListener('click', function () {
@@ -1828,6 +1899,8 @@
   $('fa-form-emp-fiscal').addEventListener('submit', salvarFiscalEmpresa);
   $('fa-desativar-sim').addEventListener('click', function () { if (ec.acao) ativarEmpresa(ec.acao.empresa, false, $('fa-desativar-sim')); });
   $('fa-notas-linhas').addEventListener('click', function (ev) {
+    var c = ev.target.closest && ev.target.closest('button[data-corrigir-nota]');
+    if (c) { abrirCorrecaoDaNota(c.getAttribute('data-corrigir-nota')); return; }
     var b = ev.target.closest && ev.target.closest('button[data-pdf],button[data-xml]');
     if (b) baixarDaNota(b);
   });

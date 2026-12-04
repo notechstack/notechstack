@@ -1178,6 +1178,73 @@ test('locação: o bloco do imóvel aparece no 99.03.01 e o do bem no 99.04.01; 
   assert.ok(texto.includes('Rua das Flores, 120 - Centro, CEP 13015-100, Campinas/SP'), 'o imóvel no resumo');
 });
 
+test('E0240: "Corrigir endereço do cliente" no resumo e "Corrigir endereço" na nota recusada de Relatórios', async () => {
+  const RECUSADA = '9f8e7d6c-0000-4000-8000-00000000000c';
+  const ENDERECO = { cep: '13244238', logradouro: 'AVENIDA SAO LUIZ', numero: '120', complemento: '', bairro: 'ESTANCIA COMANDANTE BARROS', municipio: 'Jarinu/SP' };
+  const recusada = {
+    invoice_id: RECUSADA, criada_em: '2026-12-01T13:00:00.000Z', emitida_em: null, situacao: 'rejected', numero: 12,
+    empresa: { tenant_id: EMP_PRONTA, cnpj: '11444777000161', razao_social: 'PADARIA BOA LTDA' },
+    tomador: { nome: 'OMNI PROJETOS', documento: '12345678000195', email: null },
+    descricao: 'Projetos', codigo_tributacao: '170201', valor: '1500.00', motivo: 'E0240: O CEP informado...', tem_pdf: false, entregas: [],
+    corrigir_endereco: { formulario: { ...ENDERECO, cep: '13240000' } }
+  };
+  let tentativas = 0;
+  const p = await painel({
+    'app:emissao:contexto': r(200, { empresas: [{ tenant_id: TENANT, razao_social: 'CONTABIL SANDRA LTDA', cnpj: '11222333000181', principal: true, codigo_servico_nacional: '170201', bloqueio: null, regime: 'simples' }], franquia: { limite: 500, no_mes: 0 } }),
+    'app:emissao:modelos': r(200, { modelos: [] }),
+    'app:emissao:avulsa_conferir': r(200, {
+      resumo: {
+        empresa: { tenant_id: TENANT, razao_social: 'CONTABIL SANDRA LTDA', cnpj: '11222333000181' }, tomador: { documento: '12345678000195', tipo: 'cnpj', nome: 'OMNI PROJETOS', email: null },
+        servico: { codigo: '170201', nome: 'Contabilidade', descricao: 'Projetos' }, valor: '1500.00', valor_texto: 'R$ 1.500,00',
+        endereco_tomador: { cMun: '3525201', cep: '13244238', logradouro: 'AVENIDA SAO LUIZ', numero: '120', complemento: null, bairro: 'ESTANCIA COMANDANTE BARROS' },
+        endereco_origem: 'receita', endereco_formulario: ENDERECO, cep_ajustado: { de: '13240000', para: '13244238' }, cep_suspeito: false
+      },
+      bloqueio: null, avisos: ['O CEP da Receita (13240-000) não existe mais nos Correios; usei 13244-238, o CEP de AVENIDA SAO LUIZ em Jarinu/SP nos Correios. Se não for esse, corrija o CEP.']
+    }),
+    'app:relatorio:listar': (c) => listaDeNotas(c, [recusada]),
+    'app:emissao:nota_corrigir_endereco': () => (++tentativas === 1
+      ? { status: 200, corpo: { conferir_cep: 'O CEP 13240-000 não existe nos Correios: a Sefin deve recusar a nota (E0240). Corrija o CEP antes de emitir.' } }
+      : { status: 200, corpo: { invoice_id: NOTA, status: 'queued', clientes_atualizados: ['Omni'] } })
+  }, '/agentes/fiscal/conta/#emitir');
+
+  // Resumo: o aviso do CEP e o botão que volta ao formulário com o endereço nos campos.
+  await p.preencher('fa-av-documento', '12.345.678/0001-95');
+  await p.preencher('fa-av-nome', 'OMNI PROJETOS');
+  await p.preencher('fa-av-valor', '1500');
+  await p.preencher('fa-av-descricao', 'Projetos');
+  await p.enviar('fa-form-avulsa');
+  assert.ok(p.texto('fa-av-resumo').includes('usei 13244-238'));
+  assert.equal(p.$('fa-av-corrigir-end').hidden, false);
+  await p.clicar('fa-av-corrigir-end');
+  assert.equal(p.$('fa-av-resumo').hidden, true);
+  assert.deepEqual(['cep', 'logradouro', 'numero', 'bairro', 'municipio'].map((k) => p.$('fa-av-end-' + k).value), ['13244238', 'AVENIDA SAO LUIZ', '120', 'ESTANCIA COMANDANTE BARROS', 'Jarinu/SP']);
+  await p.preencher('fa-av-end-cep', '13246-014');
+  await p.enviar('fa-form-avulsa');
+  assert.equal(p.rede.de('app:emissao:avulsa_conferir')[1].corpo.tomador_cep, '13246-014');
+
+  // Relatórios: a recusa E0240 tem "Corrigir endereço"; o formulário vem com o endereço que foi na nota.
+  await p.clicar('fa-aba-relatorios');
+  const botao = p.$('fa-notas-linhas').querySelector(`button[data-corrigir-nota="${RECUSADA}"]`);
+  assert.ok(botao, 'botão na nota recusada');
+  await p.clicar(botao);
+  assert.equal(p.$('fa-rc').hidden, false);
+  assert.equal(p.$('fa-rc-cep').value, '13240000');
+  assert.equal(p.$('fa-rc-municipio').value, 'Jarinu/SP');
+  // Primeiro envio com o CEP de antes: o aviso dos Correios e "Reemitir assim mesmo".
+  await p.clicar('fa-rc-reemitir');
+  assert.match(p.texto('fa-aviso-rc'), /não existe nos Correios/);
+  assert.equal(p.texto('fa-rc-reemitir'), 'Reemitir assim mesmo');
+  await p.preencher('fa-rc-cep', '13244-238');
+  await p.clicar('fa-rc-reemitir');
+  const pedidos = p.rede.de('app:emissao:nota_corrigir_endereco').map((x) => x.corpo);
+  assert.deepEqual(pedidos[0], { acao: 'nota_corrigir_endereco', invoice_id: RECUSADA, confirmar_cep: false, tomador_cep: '13240000', tomador_logradouro: 'AVENIDA SAO LUIZ', tomador_numero: '120', tomador_complemento: '', tomador_bairro: 'ESTANCIA COMANDANTE BARROS', tomador_municipio: 'Jarinu/SP' });
+  assert.equal(pedidos[1].confirmar_cep, true);
+  assert.equal(pedidos[1].tomador_cep, '13244-238');
+  assert.equal(p.$('fa-rc').hidden, true);
+  assert.match(p.texto('fa-aviso-rel'), /reenviada para a Sefin com o endereço corrigido\. .*cliente salvo Omni\./);
+  assert.deepEqual(p.erros, []);
+});
+
 /* CNPJ e CPF/CNPJ em qualquer formato (cliente Omni, 04/12/2026: "o CNPJ precisa dos pontos e barras certinho, se não
    ele não encontra"). Causa: maxlength="18" fazia o navegador cortar o texto colado ANTES de tirar a pontuação; com um
    espaço, tab, NBSP ou caractere invisível na frente, o último número sumia e o painel dizia "CNPJ inválido". */

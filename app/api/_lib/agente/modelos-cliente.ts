@@ -18,7 +18,7 @@ export type DadosDoModelo = {
   descricao: string
   invoiceId: string
   agora: Date
-  /** Endereço que a pessoa escreveu (o da Receita não: ele é consultado de novo a cada nota). */
+  /** Endereço que a pessoa escreveu ou corrigiu (o da Receita não: ele é consultado de novo a cada nota). */
   endereco?: EnderecoNacional | null
 }
 
@@ -38,6 +38,9 @@ export function enderecoDoModelo(e: EnderecoNacional | null | undefined) {
     codigo_municipio: e.cMun,
     uf,
     cep: e.cep,
+    // Escrito ou corrigido por alguém da conta (E0240, 02/12/2026): vale nas próximas notas no lugar da Receita
+    // (endereco-tomador.ts, `enderecoSalvoDoCliente`). O importado de notas antigas não tem a marca.
+    informado: true,
   }
 }
 

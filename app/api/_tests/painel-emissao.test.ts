@@ -171,6 +171,9 @@ describe('nota avulsa', () => {
       retencao: null,
       endereco_tomador: null,
       endereco_origem: null,
+      endereco_formulario: null,
+      cep_ajustado: null,
+      cep_suspeito: false,
     })
     expect(conferido.corpo.bloqueio).toBeNull()
     expect(conferido.corpo.avisos).toEqual([])

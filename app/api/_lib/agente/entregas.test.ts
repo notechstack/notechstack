@@ -161,11 +161,16 @@ describe('entregas e avisos do agente', () => {
       expect(nota.status).toBe('issued')
 
       // WhatsApp do dono: a mensagem com o PDF anexado (a 1ª NFS-e do dublê da Sefin é a nº 1).
-      const comPdf = a.paraODono(s).filter((m) => m.anexo)
-      expect(comPdf).toHaveLength(1)
-      expect(comPdf[0].texto).toBe('NFS-e nº 1 autorizada')
-      expect(comPdf[0].anexo?.tipo).toBe('application/pdf')
-      expect(Buffer.from(comPdf[0].anexo?.conteudo ?? []).subarray(0, 5).toString('latin1')).toBe('%PDF-')
+      const [comPdf, comXml, ...outros] = a.paraODono(s).filter((m) => m.anexo)
+      expect(outros).toEqual([])
+      expect(comPdf.texto).toBe('NFS-e nº 1 autorizada')
+      expect(comPdf.anexo?.tipo).toBe('application/pdf')
+      expect(Buffer.from(comPdf.anexo?.conteudo ?? []).subarray(0, 5).toString('latin1')).toBe('%PDF-')
+      // Logo depois, o XML (Robson, 02/12/2026): a Cloud API não aceita application/xml, então sobe como texto, com
+      // o nome .xml.
+      expect(comXml.texto).toBe('XML da NFS-e nº 1')
+      expect(comXml.anexo).toMatchObject({ nome: 'nfse-1.xml', tipo: 'text/plain' })
+      expect(Buffer.from(comXml.anexo?.conteudo ?? []).toString('utf8')).toContain('<nNFSe>1</nNFSe>')
 
       // E-mail: PDF e XML para cada destinatário do plano, e para mais ninguém.
       expect(a.canais.emails.map((e) => e.para).sort()).toEqual([...destinos].sort())
@@ -232,7 +237,8 @@ describe('entregas e avisos do agente', () => {
     agora = new Date(agora.getTime() + 20 * 60_000)
     await rodarWorker(servico.db, { sefin: client, tenantId: s.tenant.id, canais: a.canais, now: () => agora })
     expect((await notasDoAgente(admin.db, s.tenant.id))[0].status).toBe('issued')
-    expect(a.paraODono(s).at(-1)?.texto).toMatch(/^NFS-e nº \d+ autorizada$/)
+    expect(a.paraODono(s).at(-2)?.texto).toMatch(/^NFS-e nº \d+ autorizada$/)
+    expect(a.paraODono(s).at(-1)?.texto).toMatch(/^XML da NFS-e nº \d+$/)
     expect(avisosDeFila()).toHaveLength(1)
   })
 
