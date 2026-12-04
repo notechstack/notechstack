@@ -73,7 +73,7 @@ const spec = {
             cta_label: 'Quero o Pacote 1', cta_href: wa('Pacote 1 — Essencial (R$ 3.000)'),
           },
           {
-            label: 'Completo', badge: 'Pacote 2', price: 'R$ 5.000', price_note: 'de R$ 6.000 · R$ 1.000 de desconto',
+            label: 'Completo', badge: 'Pacote 2', price_from: 'R$ 6.000', price: 'R$ 5.000',
             tagline: 'O que você pediu: é o pacote do protótipo.',
             selected: false,
             features: [
@@ -86,7 +86,7 @@ const spec = {
           },
           {
             label: 'Avançado', badge: 'Pacote 3', price: 'R$ 9.000',
-            tagline: 'Para quando você tiver equipe e mais volume.',
+            tagline: 'Para caso você queira dar um upgrade na sua operação atual.',
             selected: false,
             features: [
               'Números sem limite fixo e vários usuários, com permissão.',

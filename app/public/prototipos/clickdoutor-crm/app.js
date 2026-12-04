@@ -41,7 +41,7 @@
   var TOTAIS = { 'Novo': 312, 'Contatado': 486, 'Respondeu': 143, 'Em negociação': 58, 'Matriculado': 27, 'Perdido': 91 };
   var CONVERSAS = [
     { id: 1, lead: 4, hora: '10:42', nova: true, aberta: true, falas: [
-      ['eu', 'Oi, Eduarda! Aqui é a Marina, da central de matrículas. As inscrições do Vestibular 2027 vão até 15/12. Quer que eu te mande os detalhes de Medicina Veterinária?', '09:15'],
+      ['eu', 'Oi, Eduarda! Aqui é a Jaki, da central de matrículas. As inscrições do Vestibular 2027 vão até 15/12. Quer que eu te mande os detalhes de Medicina Veterinária?', '09:15'],
       ['ela', 'Oi! Quero sim. Tem bolsa pra quem fez o Enem?', '10:40'],
       ['ela', 'E as aulas são de manhã ou à noite?', '10:42']] },
     { id: 2, lead: 5, hora: '09:58', nova: true, aberta: true, falas: [
@@ -142,7 +142,7 @@
     var nums = card('Números hoje', 'Teto e uso de cada número', '<button class="btn mini" data-ir="numeros">Ver números</button>', on ? ns.map(function (n) {
       return '<div class="linha"><div><strong class="nf">' + n.fone + '</strong><span class="p suave">' + (n.estado === 'pausado' ? 'Fora do rodízio' : n.hoje + ' de ' + mil(teto(n)) + ' hoje · ' + n.uso) + '</span></div>' + rampa(n, true) + chipNumero(n) + '</div>';
     }).join('') : '<div class="card-corpo suave">Nenhum número conectado.</div>');
-    return [pg('Bom dia, Marina', 'O resumo da sua captação hoje.', '<button class="btn cor" data-ir="disparos">Novo disparo</button>'),
+    return [pg('Bom dia, Jaki', 'O resumo da sua captação hoje.', '<button class="btn cor" data-ir="disparos">Novo disparo</button>'),
       (on ? '' : semNumero()) + '<div class="grade g21">' + heroi + espera + '</div><div class="grade g2">' + funil + semana + '</div><div class="bloco">' + nums + '</div>'];
   };
 
@@ -283,7 +283,7 @@
 
   T.config = function () {
     var on = ativos().length;
-    var conta = card('Conta', 'Seus dados de acesso', '', '<div class="card-corpo form"><label class="campo">Nome<input value="Marina Costa"></label><label class="campo">E-mail de acesso<input value="marina@exemplo.com"></label><label class="campo">Assinatura das mensagens<input value="Marina, da central de matrículas"></label><div><button class="btn pri" data-aviso="Alterações salvas (exemplo).">Salvar</button></div></div>');
+    var conta = card('Conta', 'Seus dados de acesso', '', '<div class="card-corpo form"><label class="campo">Nome<input value="Jaki"></label><label class="campo">E-mail de acesso<input value="jaki@exemplo.com"></label><label class="campo">Assinatura das mensagens<input value="Jaki, da central de matrículas"></label><div><button class="btn pri" data-aviso="Alterações salvas (exemplo).">Salvar</button></div></div>');
     var integ = card('Integrações', 'Serviços ligados ao CRM', '', [
       ['WA', 'WhatsApp · API oficial', on ? '4 números na conta verificada' : 'Nenhum número conectado', on],
       ['@', 'Resend · e-mail', 'Envia pelo seu domínio', true],
