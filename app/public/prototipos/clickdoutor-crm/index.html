@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Click Doutor CRM · Protótipo navegável</title>
+<link rel="icon" href="icone.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="estilo.css?v=11">
+</head>
+<body>
+<div class="faixa">
+  <span class="faixa-longa">Protótipo navegável · Pacote 2 · Completo — dados de exemplo, nada é enviado de verdade</span>
+  <span class="faixa-curta">Protótipo · Pacote 2</span>
+  <label class="demo">
+    <span>Demonstração</span>
+    <select id="demo" aria-label="Cenário de demonstração">
+      <option value="com">com números conectados</option>
+      <option value="sem">sem nenhum número</option>
+    </select>
+  </label>
+</div>
+
+<div class="app" id="app">
+  <aside class="lat" id="lat">
+    <div class="lat-topo">
+      <a class="marca" href="#inicio" data-ir="inicio">
+        <img src="icone.png" alt="" width="40" height="39">
+        <span><strong>Click Doutor</strong><em>CRM</em></span>
+      </a>
+      <button class="hamb" id="hamb" aria-label="Abrir menu" aria-expanded="false">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </div>
+    <nav id="menu" aria-label="Principal"></nav>
+    <div class="lat-pe">
+      <div class="teto-mini" id="tetoMini"></div>
+      <div class="quem"><i>J</i><span><strong>Jaki</strong><small>Captação</small></span></div>
+    </div>
+  </aside>
+
+  <div class="palco">
+    <div id="cab"></div>
+    <main id="conteudo" tabindex="-1"></main>
+  </div>
+
+  <div class="veu" id="veu" hidden>
+    <div class="dialogo" id="dialogo" role="dialog" aria-modal="true"></div>
+  </div>
+</div>
+
+<div class="aviso" id="aviso" hidden></div>
+<script src="app.js?v=11"></script>
+</body>
+</html>

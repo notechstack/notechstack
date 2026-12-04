@@ -238,7 +238,9 @@ function OverviewModule({
           return <article key={text(option.label)} className={`scope-option${option.selected === true ? ' scope-option-selected' : ''}${price ? ' scope-option-priced' : ''}`}>
             <p className="eyebrow">{option.selected === true ? 'Proposta aprovada' : text(option.badge, 'Alternativa apresentada')}</p>
             <h3>{text(option.label)}</h3>
-            {price ? <p className="scope-price"><strong>{price}</strong>{text(option.price_note) ? <small>{text(option.price_note)}</small> : null}</p> : null}
+            {price ? <p className="scope-price">{text(option.price_from)
+              ? <><strong className="scope-price-from" aria-label={`De ${text(option.price_from)}`}>{text(option.price_from)}</strong><span className="scope-price-now">por <b>{price}</b></span></>
+              : <strong>{price}</strong>}{text(option.price_note) ? <small>{text(option.price_note)}</small> : null}</p> : null}
             {text(option.tagline) ? <p className="scope-tagline">{text(option.tagline)}</p> : null}
             <ul>{toDisplayItems(option.features ?? []).map((feature) => <li key={feature}>{feature}</li>)}</ul>
             {ctaLabel && /^(https:\/\/|mailto:)/.test(ctaHref) ? <a className="scope-cta" href={ctaHref} target="_blank" rel="noreferrer noopener">{ctaLabel} <span aria-hidden="true">→</span></a> : null}
