@@ -77,6 +77,87 @@
     if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
     return formatarCnpj(d);
   }
+  /* Máscara de CNPJ e de CPF/CNPJ enquanto a pessoa digita ou cola, também com o documento pela metade. */
+  function mascaraCnpj(v) {
+    var d = digitos(v).slice(0, 14);
+    if (d.length <= 2) return d;
+    if (d.length <= 5) return d.slice(0, 2) + '.' + d.slice(2);
+    if (d.length <= 8) return d.slice(0, 2) + '.' + d.slice(2, 5) + '.' + d.slice(5);
+    if (d.length <= 12) return d.slice(0, 2) + '.' + d.slice(2, 5) + '.' + d.slice(5, 8) + '/' + d.slice(8);
+    return d.slice(0, 2) + '.' + d.slice(2, 5) + '.' + d.slice(5, 8) + '/' + d.slice(8, 12) + '-' + d.slice(12);
+  }
+  function mascaraCpf(v) {
+    var d = digitos(v).slice(0, 11);
+    if (d.length <= 3) return d;
+    if (d.length <= 6) return d.slice(0, 3) + '.' + d.slice(3);
+    if (d.length <= 9) return d.slice(0, 3) + '.' + d.slice(3, 6) + '.' + d.slice(6);
+    return d.slice(0, 3) + '.' + d.slice(3, 6) + '.' + d.slice(6, 9) + '-' + d.slice(9);
+  }
+  /** Até 11 números, máscara de CPF; do 12º em diante, de CNPJ. */
+  function mascaraDocumento(v) {
+    var d = digitos(v).slice(0, 14);
+    return d.length > 11 ? mascaraCnpj(d) : mascaraCpf(d);
+  }
+  /* Erro do campo de CNPJ, distinguindo número a menos/a mais de número que não fecha os dígitos verificadores.
+     '' quando o CNPJ é válido. "Não encontrado na Receita" é outra coisa e vem do servidor (CNPJ_NAO_ENCONTRADO). */
+  function erroCnpj(v) {
+    var n = digitos(v).length;
+    if (!n) return 'Informe o CNPJ.';
+    if (n !== 14) return 'O CNPJ tem 14 números e aqui há ' + n + '. Confira.';
+    return cnpjValido(v) ? '' : 'CNPJ inválido: estes 14 números não formam um CNPJ. Confira se não trocou algum.';
+  }
+  function erroDocumento(v) {
+    var n = digitos(v).length;
+    if (!n) return 'Informe o CPF ou o CNPJ.';
+    if (n !== 11 && n !== 14) return 'O CPF tem 11 números e o CNPJ, 14; aqui há ' + n + '. Confira.';
+    if (documentoValido(v)) return '';
+    var nome = n === 11 ? 'CPF' : 'CNPJ';
+    return nome + ' inválido: estes ' + n + ' números não formam um ' + nome + '. Confira se não trocou algum.';
+  }
+  /* Liga a máscara a um campo de CNPJ (tipo 'cnpj') ou de CPF/CNPJ (qualquer outro tipo). Cliente Omni, 04/12/2026:
+     com maxlength="18", o navegador cortava o texto colado ANTES de tirar a pontuação; um espaço, tab, quebra ou
+     caractere invisível na frente (copiado de PDF, planilha ou cartão CNPJ) tirava o último número e o painel dizia
+     "CNPJ inválido". Agora o campo não tem maxlength: o limite é de 14 números, contados depois da limpeza. */
+  function ligarDocumento(el, tipo) {
+    if (!el || el.getAttribute('data-nf-documento')) return el;
+    var mascara = tipo === 'cnpj' ? mascaraCnpj : mascaraDocumento;
+    el.setAttribute('data-nf-documento', tipo === 'cnpj' ? 'cnpj' : 'documento');
+    el.removeAttribute('maxlength');
+    var anterior = el.value = el.value ? mascara(el.value) : '';
+    // O painel também preenche o campo por código (cliente salvo, edição): o "antes" vale a partir do foco.
+    el.addEventListener('focus', function () { anterior = el.value; });
+    el.addEventListener('paste', function (ev) {
+      var dados = ev.clipboardData || window.clipboardData;
+      var t = dados && dados.getData ? dados.getData('text') : '';
+      var n = digitos(t).length;
+      // Um documento inteiro colado substitui o que havia no campo; um pedaço entra onde está o cursor.
+      if (n < 14 && (tipo === 'cnpj' || n !== 11)) return;
+      ev.preventDefault();
+      el.value = mascara(t);
+      try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* campo sem seleção */ }
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    el.addEventListener('input', function (ev) {
+      var v = el.value, foco = document.activeElement === el;
+      var pos = foco && el.selectionStart != null ? el.selectionStart : v.length;
+      var d = digitos(v), antes = digitos(v.slice(0, pos)).length;
+      // Apagar só um ponto, barra ou traço: apaga o número vizinho, senão a máscara põe o sinal de volta e o cursor empaca.
+      var tipoInput = ev && ev.inputType;
+      if (d === digitos(anterior) && v.length < anterior.length) {
+        if (tipoInput === 'deleteContentBackward' && antes > 0) { d = d.slice(0, antes - 1) + d.slice(antes); antes--; }
+        else if (tipoInput === 'deleteContentForward') d = d.slice(0, antes) + d.slice(antes + 1);
+      }
+      var novo = mascara(d);
+      anterior = novo;
+      if (novo === v) return;
+      el.value = novo;
+      if (!foco) return;
+      var i = 0, vistos = 0;
+      while (i < novo.length && vistos < antes) { if (/\d/.test(novo[i])) vistos++; i++; }
+      try { el.setSelectionRange(i, i); } catch (e) { /* campo sem seleção */ }
+    });
+    return el;
+  }
   function mascararEmail(v) {
     var e = texto(v), i = e.indexOf('@');
     if (i < 1) return e;
@@ -541,6 +622,8 @@
     digitos: digitos, texto: texto, esc: esc,
     cpfValido: cpfValido, cnpjValido: cnpjValido, documentoValido: documentoValido, emailValido: emailValido,
     telefoneE164: telefoneE164, formatarCnpj: formatarCnpj, formatarDocumento: formatarDocumento,
+    mascaraCnpj: mascaraCnpj, mascaraCpf: mascaraCpf, mascaraDocumento: mascaraDocumento, ligarDocumento: ligarDocumento,
+    erroCnpj: erroCnpj, erroDocumento: erroDocumento,
     mascararEmail: mascararEmail, mascararTelefone: mascararTelefone,
     dataBR: dataBR, diaMes: diaMes, horaBR: horaBR, reais: reais, rotuloPlano: rotuloPlano, planoDaUrl: planoDaUrl, cicloDaUrl: cicloDaUrl,
     titular: titular, percentual: percentual, validarCartao: validarCartao, enderecoDoCartao: enderecoDoCartao,

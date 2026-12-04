@@ -294,6 +294,8 @@
 
   /* ---------- eventos ---------- */
   $('fa-form-nfa').addEventListener('submit', conferir);
+  nf.ligarDocumento($('fa-nfa-documento'), 'documento');
+  nf.ligarDocumento($('fa-nfa-t-documento'), 'documento');
   // Qualquer mudança no formulário é outra nota: chave nova (a anterior fica com a nota que talvez já tenha saído).
   $('fa-form-nfa').addEventListener('input', function () { st.chave = null; });
   $('fa-form-nfa').addEventListener('change', function (ev) {
