@@ -46,7 +46,7 @@ import { conversarNasBoasVindas } from './boas-vindas.js'
 import { confirmarNumero, numeroPodeEmitir } from './cadastro.js'
 import { textoComRetentativa, whatsappComRetentativa, type EnviaEmail, type EnviaWhatsApp } from './canais.js'
 import { buscarServicos, type CatalogoDeServicos } from './catalogo-servicos.js'
-import { conversaAssumida, registrarEvento } from './central.js'
+import { conversaAssumida, numeroDaConversa, registrarEvento } from './central.js'
 import { tratarComando } from './comandos.js'
 import { documentoNoTexto, emailNoTexto, formatarDocumento, formatarReais, tipoDoDocumento } from './documentos.js'
 import {
@@ -2155,6 +2155,76 @@ async function novoPedido(ctx: Contexto, texto: string, escolhendo?: Pedido): Pr
   await pedidoDeEmissao(ctx, parsed, tokens)
 }
 
+/**
+ * O nome escrito é a própria empresa da conta (razão social igual, contida nela, o CNPJ dela, ou "minha empresa",
+ * "escritório")? Usado para não transformar em tomador o prestador que a pessoa escreveu de propósito.
+ */
+async function ehAPropriaEmpresa(db: Queryable, tenantId: string, escrito: string): Promise<boolean> {
+  const { rows } = await db.query<{ razao_social: string | null; cnpj: string | null }>(
+    'select razao_social, cnpj from nofiscal.fiscal_tenants where id = $1',
+    [tenantId],
+  )
+  const empresa = rows[0]
+  if (!empresa) return false
+  return empresasQueBatem([{ id: tenantId, cnpj: empresa.cnpj ?? '', razao_social: empresa.razao_social ?? '', principal: true }], escrito).length > 0
+}
+
+/**
+ * Quando o pedido não fecha (falta o cliente, o valor ou os dois): diz o que foi entendido e o que falta, em vez da
+ * pergunta genérica (Azon, 03/12/2026: CNPJ e valor no pedido, e o robô só perguntou "Para quem é a nota?").
+ */
+export function textoDoQueFalta(d: {
+  valor?: string | null
+  nome?: string | null
+  documento?: string | null
+  /** O CNPJ foi consultado na Receita, e ela não devolveu o nome. */
+  receitaSemNome?: boolean
+}): string {
+  const valor = d.valor ? formatarReais(d.valor) : null
+  const doc = d.documento ? `${tipoDoDocumento(d.documento).toUpperCase()} ${formatarDocumento(d.documento)}` : null
+  if (d.nome && !valor) {
+    return `Entendi a nota para ${d.nome}, mas faltou o valor. Me mande o cliente e o valor juntos, por exemplo: nota pra ${d.nome}, 350 reais.`
+  }
+  if (doc) {
+    const entendi = valor ? `Entendi ${valor} para o ${doc}` : `Entendi o ${doc}`
+    const porque = d.receitaSemNome
+      ? 'mas não achei o nome dessa empresa na Receita'
+      : tipoDoDocumento(d.documento as string) === 'cpf'
+        ? 'mas falta o nome da pessoa'
+        : 'mas falta o nome do cliente'
+    const exemplo = `nota pra NOME DO CLIENTE, ${doc}, ${valor ?? 'R$ 350,00'}`
+    const eValor = valor ? '' : d.receitaSemNome ? ', e falta o valor' : ' e o valor'
+    return `${entendi}, ${porque}${eValor}. Me mande o pedido de novo com o nome, por exemplo: ${exemplo}.`
+  }
+  if (valor) {
+    return `Entendi ${valor}, mas não para quem é a nota. Me mande o cliente e o valor juntos, por exemplo: ${EXEMPLO_DE_PEDIDO}.`
+  }
+  return TEXTOS.faltaTudo
+}
+
+/** A última mensagem que o robô mandou para este número (para não repetir a mesma pergunta). Falha → `null`. */
+async function ultimaSaida(ctx: Contexto): Promise<string | null> {
+  try {
+    const { rows } = await ctx.deps.db.query<{ texto: string | null }>(
+      `select texto from nofiscal.fiscal_messages where phone_e164 = $1 and direcao = 'saida' order by created_at desc limit 1`,
+      [numeroDaConversa(ctx.para)],
+    )
+    return rows[0]?.texto ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Responde o que falta no pedido; se a última mensagem já foi essa, muda o jeito de dizer (nunca a mesma pergunta duas vezes). */
+async function responderOQueFalta(ctx: Contexto, d: Parameters<typeof textoDoQueFalta>[0]): Promise<void> {
+  const texto = textoDoQueFalta(d)
+  if ((await ultimaSaida(ctx))?.trim() === texto.trim()) {
+    await responder(ctx, `Ainda não consegui montar a nota com o que você mandou. ${texto} Se preferir, emita pelo painel: ${ctx.links.conta}`)
+    return
+  }
+  await responder(ctx, texto)
+}
+
 
 /**
  * Do pedido já interpretado ao resumo (ou às perguntas que faltam). Na conta Escritório com mais de uma empresa ativa,
@@ -2179,7 +2249,7 @@ async function pedidoDeEmissao(
     }
     if (!parsed.tomador && !parsed.modelo && !parsed.documento) {
       semPedido()
-      await responder(ctx, parsed.valor ? TEXTOS.faltaTomador : TEXTOS.faltaTudo)
+      await responderOQueFalta(ctx, { valor: parsed.valor })
       return
     }
     if (opcoes.emitenteId) escolhida = empresas.find((e) => e.id === opcoes.emitenteId) ?? null
@@ -2203,6 +2273,12 @@ async function pedidoDeEmissao(
         await responder(ctx, pergunta.texto)
         return
       }
+    }
+  } else if (parsed.prestador && !parsed.tomador && !parsed.modelo) {
+    // Conta de uma empresa só (ou Escritório sem empresa cliente): não há prestador a escolher, e a IA às vezes lê o
+    // cliente como prestador ("M. N. Marques, 430 reais", Azon, 03/12/2026). Se não é a própria empresa, é o tomador.
+    if (!(await ehAPropriaEmpresa(ctx.deps.db, ctx.tenantId, parsed.prestador))) {
+      parsed = { ...parsed, tomador: parsed.prestador, prestador: null }
     }
   }
   // Informação complementar escrita no pedido acima do limite do leiaute: o pedido não segue.
@@ -2246,11 +2322,22 @@ async function pedidoDeEmissao(
     return
   }
   const valor = parsed.valor ?? (modelo?.valor_padrao ? (validarParsed({ valor: modelo.valor_padrao }).valor ?? null) : null)
-  const nome = modelo?.tomador_nome ?? parsed.tomador
+  let nome = modelo?.tomador_nome ?? parsed.tomador
+  // CNPJ sem nome ("Cnpj 27855368000198, R$ 430 reais", Azon, 03/12/2026): o nome vem da Receita, como no critério 18.
+  let nomeDaReceita = false
+  let receitaSemNome = false
+  if (!nome && parsed.documento && tipoDoDocumento(parsed.documento) === 'cnpj' && ctx.deps.consultaCnpj) {
+    const razao = (await ctx.deps.consultaCnpj.razaoSocial(parsed.documento).catch(() => null))?.trim().slice(0, 150) || null
+    if (razao) {
+      nome = razao
+      nomeDaReceita = true
+    } else receitaSemNome = true
+    logEvent('agente.tomador_pela_receita', { tenant_id: tenantId, achou: Boolean(razao) })
+  }
   if (!nome || !valor) {
     semPedido()
     if (opcoes.reusar) await descartarSemResposta(ctx, opcoes.reusar)
-    await responder(ctx, !nome && !valor ? TEXTOS.faltaTudo : !valor ? TEXTOS.faltaValor : TEXTOS.faltaTomador)
+    await responderOQueFalta(ctx, { valor, nome, documento: parsed.documento, receitaSemNome })
     return
   }
 
@@ -2375,7 +2462,9 @@ async function pedidoDeEmissao(
   await criarPedido(ctx, { kind: 'emitir', etapa: 'dados_tomador', parsed, tokens, conversa, tenantId, reusar: opcoes.reusar })
   await responder(
     ctx,
-    parsed.documento
+    nomeDaReceita && parsed.documento
+      ? `É a primeira nota${emitente ? ` de ${emitente.razao_social}` : ''} para ${nome} (CNPJ ${formatarDocumento(parsed.documento)}, nome da Receita). Me mande o e-mail de ${nome}.`
+      : parsed.documento
       ? `É a primeira nota${emitente ? ` de ${emitente.razao_social}` : ''} para ${nome}. Me mande o e-mail de ${nome}.`
       : `É a primeira nota${emitente ? ` de ${emitente.razao_social}` : ''} para ${nome}. Me mande o CPF ou CNPJ e o e-mail de ${nome}.`,
   )
