@@ -9,7 +9,7 @@ import type { Queryable } from '../db.js'
 import { logEvent } from '../log.js'
 import { abrirBoasVindas, ETAPAS_ANTES_DA_ATIVACAO } from './ativacao.js'
 import type { CatalogoDeServicos } from './catalogo-servicos.js'
-import { ehConfirmar, ehNao, ehSim, limpa, responder, formatarCodigoServico, type Contexto } from './conversa.js'
+import { ehConfirmar, ehConfirmarEmissao, ehNao, ehSim, limpa, responder, formatarCodigoServico, type Contexto } from './conversa.js'
 import { blocos } from './formato.js'
 import { LINHA_DA_PLANILHA, planoDeEscritorio } from './planos.js'
 
@@ -124,9 +124,13 @@ async function guardarPedido(ctx: Contexto, texto: string): Promise<void> {
   logEvent('agente.onboarding_pedido_guardado', { tenant_id: ctx.tenantId })
 }
 
+/** Concordância curta ("certo", "ok", "isso", "pode", 👍), sem falar em emitir: "emite a nota" é pedido, não resposta. */
+const concordaComAConfiguracao = (texto: string) => ehConfirmarEmissao(texto) && !/\b(emit\w*|emite|nota|manda|segue)\b/.test(limpa(texto))
+
 async function conferir(ctx: Contexto, texto: string): Promise<true | { seguirCom: string }> {
   const { db } = ctx.deps
-  if (ehSim(texto) || ehConfirmar(texto)) {
+  // "Certo", "ok", "isso", "pode", 👍 também confirmam (Azon, 03/12/2026: "Certo" e a pergunta voltou igual).
+  if (ehSim(texto) || ehConfirmar(texto) || concordaComAConfiguracao(texto)) {
     const guardado = await pedidoGuardado(ctx)
     await concluir(db, ctx.tenantId, ctx.agora)
     if (guardado) {

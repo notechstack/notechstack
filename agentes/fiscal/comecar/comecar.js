@@ -13,6 +13,7 @@
   };
   var MSG = {
     cnpj: 'CNPJ inválido',
+    naoEncontrado: 'Não encontramos este CNPJ na Receita Federal. Se os números estão certos, tente de novo em alguns minutos: a consulta pública às vezes demora a ter empresas novas.',
     municipio: 'Seu município ainda não emite pelo padrão nacional. Para empresas do Simples, só atendemos cidades que já usam o Emissor Nacional',
     foraDoSimples: 'O nó.fiscal atende MEI, Simples Nacional e, em algumas cidades, Lucro Presumido e Real. Na Receita Federal, este CNPJ não está no Simples',
     regime: 'Escolha o regime da empresa: Lucro Presumido ou Lucro Real.',
@@ -411,7 +412,7 @@
   }
   function validarEtapa1(d) {
     var erros = {};
-    if (!nf.cnpjValido(d.cnpj)) erros['fc-cnpj'] = MSG.cnpj;
+    if (!nf.cnpjValido(d.cnpj)) erros['fc-cnpj'] = nf.erroCnpj(d.cnpj);
     if (!$('fc-regime').hidden && !regimeEscolhido()) erros['fc-regime'] = MSG.regime;
     if (d.empresa.length < 2) erros['fc-empresa'] = st.escritorio ? 'Informe o nome do escritório.' : 'Informe o nome da empresa.';
     if (d.responsavel.length < 3) erros['fc-responsavel'] = 'Informe o nome do responsável.';
@@ -436,7 +437,7 @@
   function consultarCnpj() {
     var cnpj = nf.digitos($('fc-cnpj').value);
     if (cnpj.length !== 14) { st.cnpjConsultado = ''; return Promise.resolve(); }
-    if (!nf.cnpjValido(cnpj)) { nf.erroCampo('fc-cnpj', MSG.cnpj); return Promise.resolve(); }
+    if (!nf.cnpjValido(cnpj)) { nf.erroCampo('fc-cnpj', nf.erroCnpj(cnpj)); return Promise.resolve(); }
     if (cnpj === st.cnpjConsultado && st.consultando) return st.consultando;
     st.cnpjConsultado = cnpj;
     st.consulta = null;
@@ -462,7 +463,7 @@
       } else if (r.codigo === 'CNPJ_NAO_ENCONTRADO') {
         $('fc-cnpj-dica').textContent = '';
         st.cnpjConsultado = '';
-        nf.erroCampo('fc-cnpj', 'Não encontramos este CNPJ na Receita Federal. Confira os números.');
+        nf.erroCampo('fc-cnpj', MSG.naoEncontrado);
       } else if (r.codigo === 'CNPJ_INATIVO' || r.codigo === 'CNPJ_FORA_DO_SIMPLES') {
         $('fc-cnpj-dica').textContent = '';
         st.cnpjConsultado = ''; // ao enviar, consulta de novo e mostra o erro outra vez
@@ -572,7 +573,7 @@
       }
       else if (r.codigo === 'REGIME_A_DECLARAR') { mostrarRegime(true); campo = ['fc-regime', MSG.regime]; }
       else if (r.codigo === 'CNPJ_INVALIDO') campo = ['fc-cnpj', MSG.cnpj];
-      else if (r.codigo === 'CNPJ_NAO_ENCONTRADO') campo = ['fc-cnpj', 'Não encontramos este CNPJ nos dados públicos. Confira os números.'];
+      else if (r.codigo === 'CNPJ_NAO_ENCONTRADO') campo = ['fc-cnpj', MSG.naoEncontrado];
       else aviso = nf.esc(r.mensagem || MSG.generico);
       if (st.etapa !== 1) irPara(1);
       if (aviso) nf.aviso($('fc-aviso-1'), aviso, 'erro');
@@ -1153,6 +1154,8 @@
     if (podeAbrir(e)) irPara(e);
   });
   $('fc-form-1').addEventListener('submit', enviarEtapa1);
+  // Máscara do CNPJ: digitado ou colado em qualquer formato (sem maxlength, que cortava o texto colado).
+  nf.ligarDocumento($('fc-cnpj'), 'cnpj');
   $('fc-cnpj').addEventListener('input', function () {
     var d = nf.digitos($('fc-cnpj').value);
     nf.erroCampo('fc-cnpj', '');

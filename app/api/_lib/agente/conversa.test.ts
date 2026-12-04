@@ -396,14 +396,14 @@ describe('conversa no WhatsApp', () => {
     })
 
     await c.enviar(s.ownerPhone, 'nota pra Prontia')
-    expect(c.ultimaPara(s.ownerPhone)).toMatch(/^Qual é o valor da nota\?/)
+    expect(c.ultimaPara(s.ownerPhone)).toMatch(/^Entendi a nota para .+, mas faltou o valor\./)
     await c.enviar(s.ownerPhone, 'uma nota de 10 reais')
-    expect(c.ultimaPara(s.ownerPhone)).toMatch(/^Para quem é a nota\?/)
+    expect(c.ultimaPara(s.ownerPhone)).toMatch(/^Entendi R\$ 10,00, mas não para quem é a nota\./)
     await c.enviar(s.ownerPhone, 'quero emitir uma nota')
     expect(c.ultimaPara(s.ownerPhone)).toMatch(/^Para quem é a nota e qual é o valor\?/)
     // Valor que não é número (a IA errou) conta como falta.
     await c.enviar(s.ownerPhone, 'nota pra Prontia, dez mil reais e uns trocados')
-    expect(c.ultimaPara(s.ownerPhone)).toMatch(/^Qual é o valor da nota\?/)
+    expect(c.ultimaPara(s.ownerPhone)).toMatch(/^Entendi a nota para .+, mas faltou o valor\./)
 
     for (const resposta of c.respostasPara(s.ownerPhone)) expect(resposta).not.toContain('Posso emitir?')
     expect(await pedidosDo(admin.db, s.tenant.id)).toHaveLength(0)
@@ -561,7 +561,7 @@ describe('conversa no WhatsApp', () => {
     let pedidos = await pedidosDo(admin.db, s.tenant.id)
     expect(pedidos).toHaveLength(1)
     expect(pedidos[0].status).toBe('awaiting_confirmation')
-    expect(Object.keys(pedidos[0].parsed).sort()).toEqual(['aliquota_iss', 'codigo_servico', 'descricao', 'documento', 'informacoes_complementares', 'inss', 'inss_retido', 'intencao', 'iss_retido', 'locacao', 'modelo', 'municipio_prestacao', 'obra', 'prestador', 'servico', 'tomador', 'valor'])
+    expect(Object.keys(pedidos[0].parsed).sort()).toEqual(['aliquota_iss', 'codigo_servico', 'descricao', 'documento', 'evento', 'informacoes_complementares', 'inss', 'inss_retido', 'intencao', 'iss_retido', 'locacao', 'modelo', 'municipio_prestacao', 'obra', 'prestador', 'servico', 'tomador', 'valor'])
     expect(await notasDoAgente(admin.db, s.tenant.id)).toHaveLength(0)
 
     await c.enviar(s.ownerPhone, 'cancela a nota da Prontia já')

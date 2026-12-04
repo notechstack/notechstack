@@ -3,6 +3,7 @@
 import { parseNfseXml } from '../nfse-xml.js'
 import { exportacaoNoPayload, tomadorExteriorNoPayload, type Exportacao, type TomadorExterior } from '../exportacao-servico.js'
 import { locacaoNoPayload, type Locacao } from '../locacao.js'
+import { eventoNoPayload, type Evento } from '../evento.js'
 import { obraNoPayload, type Obra } from '../obra.js'
 import type { EnderecoNacional, Retencao } from '../retencao.js'
 import { tipoDoDocumento } from './documentos.js'
@@ -31,6 +32,8 @@ export type ServicoDoPedido = {
   descricao: string
   municipio_prestacao_ibge?: string | null
   obra?: Obra | null
+  /** Nome, datas e endereço do evento (evento.ts), obrigatório nos códigos do item 12 (E0390). */
+  evento?: Evento | null
   /** Imóvel ou bens móveis (locacao.ts), nos códigos de locação 99.03.01 e 99.04.01. */
   locacao?: Locacao | null
   /** Exportação de serviço (exportacao-servico.ts): `servico.exportacao` do payload. */
@@ -73,6 +76,7 @@ export function payloadDaNota(
       descricao: servico.descricao,
       ...(servico.municipio_prestacao_ibge ? { municipio_prestacao_ibge: servico.municipio_prestacao_ibge } : {}),
       ...(servico.obra ? { obra: obraNoPayload(servico.obra) } : {}),
+      ...(servico.evento ? { evento: eventoNoPayload(servico.evento) } : {}),
       ...(servico.locacao ? { locacao: locacaoNoPayload(servico.locacao) } : {}),
       ...(servico.exportacao ? { exportacao: exportacaoNoPayload(servico.exportacao) } : {}),
     },

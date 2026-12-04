@@ -24,6 +24,8 @@
 //   de `serv` nos dois leiautes. Sem o campo, a DPS sai igual à de antes, byte a byte.
 // - `servico.obra` (obra.ts) vira `serv/obra`, com o CNO (`cObra`) ou o endereço (`end`). Nos 13 códigos de construção
 //   civil (E0370) ele é obrigatório: sem ele, a DPS nem é montada. Nos demais, é ignorado se vier.
+// - `servico.evento` (evento.ts) vira `serv/atvEvento`, com nome, datas e o endereço (`end`) ou o código do evento
+//   (`idAtvEvt`). Nos códigos do item 12 (E0390) ele é obrigatório: sem ele, a DPS nem é montada. Nos demais, é ignorado.
 // - Release 2 da NT 009 (`nt009r2`, XSD de produção restrita 20261124; produção em 07/12/2026 pelo cronograma da CGNFS-e
 //   de 25/11/2026): `indDest` sai de IBSCBS e vira obrigatório em infDPS, logo depois de `toma`.
 // - Locação (locacao.ts): 99.03.01 e 99.04.01, só nos leiautes da NT 009 e com `NOFISCAL_LOCACAO=1`. ISS não incide
@@ -48,6 +50,7 @@ import {
   type Locacao,
 } from './locacao.js'
 import { CODIGOS_COM_EVENTO, issNoLocalDaPrestacao, lerMunicipioPrestacao } from './local-prestacao.js'
+import { exigeEvento, grupoEvento, lerEvento, MOTIVO_SEM_EVENTO, type Evento } from './evento.js'
 import { exigeObra, grupoObra, lerObra, MOTIVO_SEM_OBRA, type Obra } from './obra.js'
 import {
   ehTomadorExterior,
@@ -96,6 +99,8 @@ export type DpsPayload = {
     municipio_prestacao_ibge: string | null
     /** `serv/obra` (obra.ts); `null` = sem o grupo. */
     obra: Obra | null
+    /** `serv/atvEvento` (evento.ts); `null` = sem o grupo. */
+    evento: Evento | null
     /** `IBSCBS/imovel` ou `IBSCBS/bensMoveis` (locacao.ts), só nos códigos 99.03.01 e 99.04.01. */
     locacao: Locacao | null
     /** `serv/comExt` e `tribISSQN 3` (exportacao-servico.ts); `null` = nota sem exportação. */
@@ -194,6 +199,7 @@ export function parseDpsPayload(payload: unknown): DpsPayload {
       c_class_trib: codigo6(payload.servico.c_class_trib, 'c_class_trib (cClassTrib)'),
       municipio_prestacao_ibge: parseMunicipioPrestacao(payload.servico.municipio_prestacao_ibge),
       obra: parseObra(payload.servico.obra, codigo),
+      evento: parseEvento(payload.servico.evento, codigo),
       locacao: parseLocacao(payload.servico.locacao, codigo, valor),
       exportacao: null,
     },
@@ -252,6 +258,15 @@ function parseObra(bruto: unknown, codigo: string): Obra | null {
   if (!exigeObra(codigo)) return null
   if (!lida.obra) throw new DpsInvalidError(MOTIVO_SEM_OBRA)
   return lida.obra
+}
+
+function parseEvento(bruto: unknown, codigo: string): Evento | null {
+  const lido = lerEvento(bruto)
+  if (!lido.ok) throw new DpsInvalidError(lido.faltando.length ? MOTIVO_SEM_EVENTO : `evento: ${lido.erro}`)
+  // E0390: sem o grupo a Sefin recusa; fora desses códigos, o grupo não vai.
+  if (!exigeEvento(codigo)) return null
+  if (!lido.evento) throw new DpsInvalidError(MOTIVO_SEM_EVENTO)
+  return lido.evento
 }
 
 function parseLocacao(bruto: unknown, codigo: string, valor: string): Locacao | null {
@@ -709,6 +724,7 @@ export function buildDps({ tenant, serie, numero, payload, now, opcoes = OPCOES_
         cServ,
         comExt,
         data.servico.obra ? grupoObra(data.servico.obra) : null,
+        data.servico.evento ? grupoEvento(data.servico.evento) : null,
         infoCompl,
       ]),
       el('valores', [

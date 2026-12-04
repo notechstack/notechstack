@@ -29,7 +29,7 @@ import { sharedTestCertificate } from '../../_tests/certs.js'
 import { openTestDb } from '../../_tests/fixtures.js'
 import { fakeSefin } from '../../_tests/sefin-fake.js'
 import { createSefinClient } from '../sefin-client.js'
-import { processarMensagem, TEXTOS, type ConversaDeps } from './conversa.js'
+import { processarMensagem, TEXTOS, textoDoQueFalta, type ConversaDeps } from './conversa.js'
 import { formatarDocumento } from './documentos.js'
 import { dataBr } from './tempo.js'
 import { empresasDaResposta, empresasQueBatem, perguntaDoEmitente, type EmpresaDaConta } from './emitente.js'
@@ -334,7 +334,7 @@ describe('emitente no pedido por mensagem (conta Escritório)', () => {
     const e = await escritorio()
     const c = conversa({ 'nota de 450': { valor: '450.00', intencao: 'emitir' }, 'nota pela Oficina Trilho': { prestador: 'Oficina Trilho', intencao: 'emitir' } })
     await c.enviar(e.mae.ownerPhone, 'nota de 450')
-    expect(c.ultimaPara(e.mae.ownerPhone)).toBe(TEXTOS.faltaTomador)
+    expect(c.ultimaPara(e.mae.ownerPhone)).toBe(textoDoQueFalta({ valor: '450.00' }))
     await c.enviar(e.mae.ownerPhone, 'nota pela Oficina Trilho')
     expect(c.ultimaPara(e.mae.ownerPhone)).toBe(TEXTOS.faltaTudo)
     for (const t of [e.mae.tenant.id, ...e.empresas.map((x) => x.id)]) expect(await pedidosDo(admin.db, t)).toHaveLength(0)

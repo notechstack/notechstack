@@ -162,3 +162,15 @@ test('escritório: cupom de fundador guardado não se aplica sozinho; preço che
     assert.match(p.texto('fc-plano-pagamento'), /R\$ 297\/mês · 7 dias grátis/, guardado);
   }
 });
+
+// CNPJ do cadastro: sem maxlength (cortava o texto colado antes da limpeza) e com a mesma máscara do painel.
+test('cadastro: CNPJ colado com espaço ou caractere invisível na frente', async () => {
+  const p = await abrir('/agentes/fiscal/comecar/');
+  assert.equal(p.$('fc-cnpj').hasAttribute('maxlength'), false);
+  assert.equal(p.$('fc-cnpj').getAttribute('data-nf-documento'), 'cnpj');
+  await p.preencher('fc-cnpj', '​ 11.444.777/0001-61');
+  assert.equal(p.$('fc-cnpj').value, '11.444.777/0001-61');
+  await p.preencher('fc-cnpj', '11.444.777/0001-6');
+  await p.enviar('fc-form-1');
+  assert.equal(p.texto('fc-cnpj-erro'), 'O CNPJ tem 14 números e aqui há 13. Confira.');
+});

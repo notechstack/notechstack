@@ -242,6 +242,56 @@ test('Minhas empresas: situações e ações por linha', async () => {
   assert.deepEqual(p.rede.de('fiscal-conta:empresa_ativar')[1].corpo, { acao: 'empresa_ativar', tenant_id: EMP_OFF, ativa: true });
 });
 
+test('Minhas empresas: filtro por razão social ou CNPJ, que sobrevive ao redesenho', async () => {
+  // Pedido de cliente (03/12/2026): escritório com dezenas de CNPJs precisa achar a empresa pelo nome ou pelo CNPJ.
+  const SADOCK = '1a2b3c4d-0000-4000-8000-000000000006';
+  const comSadock = () => estadoEscritorio({}, { empresas_ativas: 5, empresas: [...empresas(), { tenant_id: SADOCK, cnpj: '49607608000178', razao_social: 'E TESCH SADOCK SERVIÇOS CONTÁBEIS LTDA', regime: 'simples', principal: false, ativa: true, codigo_servico_nacional: '170201', p_tot_trib_sn: 6, certificado: null, notas_mes: 2, situacao: 'falta_certificado' }] });
+  const p = await painel({
+    'fiscal-conta:estado': r(200, comSadock()),
+    'fiscal-conta:empresa_ativar': () => ({ status: 200, corpo: comSadock() })
+  }, '/agentes/fiscal/conta/#empresas');
+  assert.ok(p.$('conteudo').classList.contains('nf-main--escritorio'), 'conta Escritório ganha a página larga');
+  assert.ok(p.visivel('fa-filtro-empresas'));
+  const nomes = () => [...p.$('fa-empresas-linhas').querySelectorAll('tr')].map((l) => p.texto(l.querySelector('th, td')));
+  assert.equal(nomes().length, 6);
+  assert.equal(p.texto('fa-filtro-contador'), '');
+
+  for (const termo of ['49.607.608', '49607608', 'sadock', 'SADOCK', 'servicos contabeis', '49.607.608/0001-78', '  sadock  ']) {
+    await p.preencher('fa-filtro-empresa', termo);
+    assert.deepEqual(nomes(), ['E TESCH SADOCK SERVIÇOS CONTÁBEIS LTDA'], termo);
+    assert.equal(p.texto('fa-filtro-contador'), '1 de 6 empresas', termo);
+  }
+  await p.preencher('fa-filtro-empresa', 'ltda');
+  assert.equal(nomes().length, 5);
+  assert.equal(p.texto('fa-filtro-contador'), '5 de 6 empresas');
+  // Número que não é de CNPJ não acha por dígito dentro do nome (e não inventa resultado).
+  await p.preencher('fa-filtro-empresa', 'xyz 123');
+  assert.deepEqual(nomes(), ['Nenhuma empresa encontrada para “xyz 123”.']);
+  assert.equal(p.texto('fa-filtro-contador'), '0 de 6 empresas');
+
+  // Depois de uma ação (aqui, Desativar) a tabela é redesenhada com o mesmo filtro.
+  await p.preencher('fa-filtro-empresa', 'padaria');
+  assert.deepEqual(nomes(), ['PADARIA BOA LTDA']);
+  await p.clicar(botaoDe(p, EMP_PRONTA, 'desativar'));
+  await p.clicar('fa-desativar-sim');
+  assert.equal(p.texto('fa-aviso-empresas'), 'Empresa desativada: PADARIA BOA LTDA.');
+  assert.deepEqual(nomes(), ['PADARIA BOA LTDA']);
+  assert.equal(p.$('fa-filtro-empresa').value, 'padaria');
+  assert.equal(p.texto('fa-filtro-contador'), '1 de 6 empresas');
+
+  // Limpar o campo volta a lista inteira.
+  await p.preencher('fa-filtro-empresa', '');
+  assert.equal(nomes().length, 6);
+  assert.equal(p.texto('fa-filtro-contador'), '');
+});
+
+test('Minhas empresas: sem filtro quando só há a empresa do escritório', async () => {
+  const so = estadoEscritorio({}, { empresas_ativas: 1, empresas: empresas().slice(0, 1) });
+  const p = await painel({ 'fiscal-conta:estado': r(200, so) }, '/agentes/fiscal/conta/#empresas');
+  assert.equal(p.visivel('fa-filtro-empresas'), false);
+  assert.equal(p.$('fa-empresas-linhas').querySelectorAll('tr').length, 1);
+});
+
 test('atualizar dados da Receita de empresa já cadastrada', async () => {
   // Caso de 19/11/2026: a empresa mudou de razão social na Receita; o painel não deixava corrigir.
   const renomeada = () => {
@@ -295,7 +345,7 @@ test('adicionar empresa e limite da faixa', async () => {
   assert.ok(p.visivel('fa-form-adicionar'));
   await p.preencher('fa-add-cnpj', '11.111.111/1111-11');
   await p.enviar('fa-form-adicionar');
-  assert.equal(p.texto('fa-add-cnpj-erro'), 'CNPJ inválido. Confira os 14 números.');
+  assert.equal(p.texto('fa-add-cnpj-erro'), 'CNPJ inválido: estes 14 números não formam um CNPJ. Confira se não trocou algum.');
   assert.equal(p.rede.de('fiscal-conta:empresa_adicionar').length, 0);
 
   await p.preencher('fa-add-cnpj', '11.444.777/0001-61');
@@ -712,7 +762,7 @@ test('Emitir: nota avulsa conferida antes de emitir e lote por planilha com conf
   // Conferir: sem documento válido nem chama o servidor.
   await p.preencher('fa-av-documento', '123');
   await p.enviar('fa-form-avulsa');
-  assert.equal(p.texto('fa-av-documento-erro'), 'CPF ou CNPJ inválido. Confira os números. Para consumidor que não se identifica, marque "Tomador não informado".');
+  assert.equal(p.texto('fa-av-documento-erro'), 'O CPF tem 11 números e o CNPJ, 14; aqui há 3. Confira. Para consumidor que não se identifica, marque "Tomador não informado".');
   assert.equal(p.rede.de('app:emissao:avulsa_conferir').length, 0);
 
   await p.preencher('fa-av-documento', '529.982.247-25');
@@ -1193,4 +1243,122 @@ test('E0240: "Corrigir endereço do cliente" no resumo e "Corrigir endereço" na
   assert.equal(p.$('fa-rc').hidden, true);
   assert.match(p.texto('fa-aviso-rel'), /reenviada para a Sefin com o endereço corrigido\. .*cliente salvo Omni\./);
   assert.deepEqual(p.erros, []);
+});
+
+/* CNPJ e CPF/CNPJ em qualquer formato (cliente Omni, 04/12/2026: "o CNPJ precisa dos pontos e barras certinho, se não
+   ele não encontra"). Causa: maxlength="18" fazia o navegador cortar o texto colado ANTES de tirar a pontuação; com um
+   espaço, tab, NBSP ou caractere invisível na frente, o último número sumia e o painel dizia "CNPJ inválido". */
+const COLAGENS = {
+  '14 números': '11444777000161',
+  'formatado': '11.444.777/0001-61',
+  'espaço antes': ' 11.444.777/0001-61',
+  'tab e quebra': '\t11.444.777/0001-61\r\n',
+  'NBSP antes': ' 11.444.777/0001-61',
+  'caractere invisível (zero-width)': '​11.444.777/0001-61​',
+  'espaços de PDF': '11. 444. 777/ 0001-61',
+  'com rótulo': 'CNPJ: 11.444.777/0001-61',
+  'pontuação parcial': '11444777/0001-61',
+  'espaços entre os blocos': '11 444 777 0001 61'
+};
+
+/** Colagem como o navegador dispara: devolve true se a página cancelou a inserção padrão (e inseriu ela mesma). */
+function colar(p, id, texto) {
+  const el = p.$(id);
+  el.focus();
+  const ev = new p.window.Event('paste', { bubbles: true, cancelable: true });
+  ev.clipboardData = { getData: () => texto };
+  return !el.dispatchEvent(ev);
+}
+
+test('máscara de CNPJ e de CPF/CNPJ: funções', async () => {
+  const p = await painel({}, '/agentes/fiscal/conta/#empresas');
+  const nf = p.window.noFiscal;
+  assert.deepEqual(['1', '114', '114447', '114447770', '1144477700016', '11444777000161', '114447770001612345'].map((v) => nf.mascaraCnpj(v)),
+    ['1', '11.4', '11.444.7', '11.444.777/0', '11.444.777/0001-6', '11.444.777/0001-61', '11.444.777/0001-61']);
+  assert.deepEqual(['529', '5299', '5299822', '52998224725', '529982247251', '11444777000161'].map((v) => nf.mascaraDocumento(v)),
+    ['529', '529.9', '529.982.2', '529.982.247-25', '52.998.224/7251', '11.444.777/0001-61']);
+  assert.equal(nf.erroCnpj(''), 'Informe o CNPJ.');
+  assert.equal(nf.erroCnpj('11.444.777/0001-6'), 'O CNPJ tem 14 números e aqui há 13. Confira.');
+  assert.equal(nf.erroCnpj('11.444.777/0001-62'), 'CNPJ inválido: estes 14 números não formam um CNPJ. Confira se não trocou algum.');
+  assert.equal(nf.erroCnpj('​11.444.777/0001-61'), '');
+  assert.equal(nf.erroDocumento('529.982.247-24'), 'CPF inválido: estes 11 números não formam um CPF. Confira se não trocou algum.');
+  assert.equal(nf.erroDocumento('5299822472'), 'O CPF tem 11 números e o CNPJ, 14; aqui há 10. Confira.');
+  assert.equal(nf.erroDocumento('529.982.247-25'), '');
+});
+
+test('adicionar empresa: CNPJ digitado ou colado em qualquer formato vira 14 números', async () => {
+  const p = await painel({ 'fiscal-conta:empresa_adicionar': r(409, { ok: false, error_code: 'EMPRESAS_ACIMA_DO_LIMITE', mensagem: 'Seu plano permite até 5 empresas.' }) }, '/agentes/fiscal/conta/#empresas');
+  await p.clicar('fa-abrir-adicionar');
+  assert.equal(p.$('fa-add-cnpj').hasAttribute('maxlength'), false, 'sem maxlength: ele cortava o texto colado antes da limpeza');
+  let enviados = 0;
+  for (const [caso, texto] of Object.entries(COLAGENS)) {
+    // Digitado (ou colado aos pedaços): o navegador insere, a máscara limpa e formata.
+    await p.preencher('fa-add-cnpj', texto);
+    assert.equal(p.$('fa-add-cnpj').value, '11.444.777/0001-61', caso + ' (digitado)');
+    await p.enviar('fa-form-adicionar');
+    assert.equal(p.visivel('fa-add-cnpj-erro'), false, caso);
+    assert.equal(p.rede.de('fiscal-conta:empresa_adicionar').length, ++enviados, caso);
+    assert.equal(p.rede.de('fiscal-conta:empresa_adicionar').at(-1).corpo.cnpj, '11444777000161', caso);
+
+    // Colado por cima de outro CNPJ já no campo: o colado substitui o antigo.
+    await p.preencher('fa-add-cnpj', '04.252.011/0001-10');
+    assert.equal(colar(p, 'fa-add-cnpj', texto), true, caso + ' (colado)');
+    await p.esvaziar();
+    assert.equal(p.$('fa-add-cnpj').value, '11.444.777/0001-61', caso + ' (colado)');
+  }
+  // Mais de 14 números: ficam os 14 primeiros.
+  await p.preencher('fa-add-cnpj', '11.444.777/0001-6199');
+  assert.equal(p.$('fa-add-cnpj').value, '11.444.777/0001-61');
+  // Pedaço colado (menos de 14 números): o navegador insere onde está o cursor.
+  await p.preencher('fa-add-cnpj', '');
+  assert.equal(colar(p, 'fa-add-cnpj', '11.444'), false);
+  // Faltando número: diz quantos há, em vez de só "inválido".
+  await p.preencher('fa-add-cnpj', '11.444.777/0001-6');
+  await p.enviar('fa-form-adicionar');
+  assert.equal(p.texto('fa-add-cnpj-erro'), 'O CNPJ tem 14 números e aqui há 13. Confira.');
+  assert.equal(p.rede.de('fiscal-conta:empresa_adicionar').length, enviados);
+});
+
+test('adicionar empresa: não encontrado na Receita é diferente de CNPJ inválido', async () => {
+  const p = await painel({ 'fiscal-conta:empresa_adicionar': r(404, { ok: false, error_code: 'CNPJ_NAO_ENCONTRADO', mensagem: 'Não encontramos este CNPJ na Receita Federal.', campo: 'cnpj' }) }, '/agentes/fiscal/conta/#empresas');
+  await p.clicar('fa-abrir-adicionar');
+  await p.preencher('fa-add-cnpj', '11444777000161');
+  await p.enviar('fa-form-adicionar');
+  assert.equal(p.texto('fa-add-cnpj-erro'), 'Não encontramos este CNPJ na Receita Federal. Se os números estão certos, tente de novo em alguns minutos: a consulta pública às vezes demora a ter empresas novas.');
+  assert.equal(p.$('fa-add-cnpj').value, '11.444.777/0001-61', 'o CNPJ fica no campo para tentar de novo');
+});
+
+test('máscara: apagar um ponto apaga o número antes dele e o cursor não empaca', async () => {
+  const p = await painel({}, '/agentes/fiscal/conta/#empresas');
+  await p.clicar('fa-abrir-adicionar');
+  const el = p.$('fa-add-cnpj');
+  await p.preencher('fa-add-cnpj', '11444777000161');
+  el.focus();
+  // Backspace com o cursor logo depois do primeiro ponto ("11.|444..."): o navegador tira só o ponto.
+  el.value = '11444.777/0001-61';
+  el.setSelectionRange(2, 2);
+  el.dispatchEvent(new p.window.InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+  assert.equal(el.value, '14.447.770/0016-1');
+  assert.equal(el.selectionStart, 1);
+  // Digitando no meio: o cursor fica logo depois do número digitado.
+  el.value = '114.447.770/0016-1';
+  el.setSelectionRange(2, 2);
+  el.dispatchEvent(new p.window.InputEvent('input', { bubbles: true, inputType: 'insertText', data: '1' }));
+  assert.equal(el.value, '11.444.777/0001-61');
+  assert.equal(el.selectionStart, 2);
+});
+
+test('campos de CPF/CNPJ do painel: sem maxlength e com máscara', async () => {
+  const p = await painel({}, '/agentes/fiscal/conta/#emitir');
+  for (const id of ['fa-av-documento', 'fa-nfa-documento', 'fa-nfa-t-documento', 'fa-guias-cr-doc', 'fa-guias-ct-doc']) {
+    assert.equal(p.$(id).hasAttribute('maxlength'), false, id);
+    assert.equal(p.$(id).getAttribute('data-nf-documento'), 'documento', id);
+    await p.preencher(id, '​ 529.982.247-25');
+    assert.equal(p.$(id).value, '529.982.247-25', id);
+    await p.preencher(id, '\t11 444 777 0001 61');
+    assert.equal(p.$(id).value, '11.444.777/0001-61', id);
+    assert.equal(colar(p, id, 'CPF: 529.982.247-25'), true, id);
+    assert.equal(p.$(id).value, '529.982.247-25', id);
+  }
+  assert.equal(p.$('fa-add-cnpj').getAttribute('data-nf-documento'), 'cnpj');
 });

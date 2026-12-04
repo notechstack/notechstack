@@ -28,6 +28,7 @@ import {
 } from '../local-prestacao.js'
 import { logEvent } from '../log.js'
 import { avisosDaLocacao, ehLocacao, linhasDaLocacao, locacaoLigada, MENSAGEM_LOCACAO_DESLIGADA } from '../locacao.js'
+import { exigeEvento, rotuloDoEvento } from '../evento.js'
 import { exigeObra, lerObra, problemaDaObra, rotuloDaObra, type CampoDaObra, type Obra } from '../obra.js'
 import type { InvoicePayload } from '../validation.js'
 import {
@@ -53,7 +54,7 @@ import { conversarNasBoasVindas } from './boas-vindas.js'
 import { confirmarNumero, numeroPodeEmitir } from './cadastro.js'
 import { textoComRetentativa, whatsappComRetentativa, type EnviaEmail, type EnviaWhatsApp } from './canais.js'
 import { buscarServicos, type CatalogoDeServicos } from './catalogo-servicos.js'
-import { conversaAssumida, registrarEvento } from './central.js'
+import { conversaAssumida, numeroDaConversa, registrarEvento } from './central.js'
 import { tratarComando } from './comandos.js'
 import { documentoNoTexto, emailNoTexto, formatarDocumento, formatarReais, tipoDoDocumento } from './documentos.js'
 import {
@@ -67,6 +68,7 @@ import {
   type EmpresaDaConta,
 } from './emitente.js'
 import { validarParsed, type Interprete, type ObraEscrita, type Parsed } from './interprete.js'
+import { eventoDoRascunho, juntarEvento, textoDoEventoQueFalta, type EventoEscrito } from './evento-conversa.js'
 import { codigoDaLocacao, juntarLocacao, locacaoDoRascunho, textoDaLocacaoQueFalta, type LocacaoEscrita } from './locacao-conversa.js'
 import { linksDoSite, type Links } from './links.js'
 import { lerPayload, numeroDaNota, payloadDaNota, type ServicoDoPedido, type TomadorDoPedido } from './notas.js'
@@ -423,6 +425,13 @@ type Conversa = {
    * `servico.locacao` (locacao-conversa.ts) ou pergunta o que falta.
    */
   locacao_rascunho?: LocacaoEscrita | null
+  /**
+   * Nota de evento (Robson, Bragantina, 03/12/2026, E0390): nome, datas e local escritos até aqui. Cada mensagem soma;
+   * o resumo monta o `servico.evento` (evento-conversa.ts) ou pergunta o que falta.
+   */
+  evento_rascunho?: EventoEscrito | null
+  /** A última pergunta do evento (o que falta), repetida se a pessoa responder *confirmar* antes. */
+  evento_pergunta?: string | null
   /** A última pergunta da locação (o que falta), repetida se a pessoa responder *confirmar* antes. */
   locacao_pergunta?: string | null
   /**
@@ -606,6 +615,7 @@ export function textoDoResumo(
         competencia && campo('Competência', `${competenciaPorExtenso(competencia)} (${competenciaBr(competencia)})`),
         localPrestacao && campo('Local da prestação', localPrestacao),
         servico.obra && campo('Obra', rotuloDaObra(servico.obra)),
+        servico.evento && campo('Evento', rotuloDoEvento(servico.evento)),
         ...(servico.locacao ? linhasDaLocacao(servico.locacao).map(comRotulo) : []),
       ],
       [campo('Valor', formatarReais(valor)), ...linhasDaRetencao(valor, retencao).map(comRotulo)],
@@ -756,6 +766,16 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
   const servicoLido = conversa.servico as ServicoDoPedido
   let servico: ServicoDoPedido =
     servicoLido.municipio_prestacao_ibge && servicoLido.municipio_prestacao_ibge === sede ? { ...servicoLido, municipio_prestacao_ibge: null } : servicoLido
+  // E0390: nos códigos de eventos (item 12), o rascunho vira `servico.evento`; a cidade do evento, quando é outra que não
+  // a da empresa e o pedido não diz outro local, vira o local da prestação (o ISS do item 12 é devido lá, E1317).
+  let faltaEvento: string | null = null
+  if (exigeEvento(servico.codigo)) {
+    const lido = eventoDoRascunho(conversa.evento_rascunho, ctx.agora)
+    if (lido.ok) {
+      servico = { ...servico, evento: lido.evento }
+      if (lido.municipio && lido.municipio !== sede && !servico.municipio_prestacao_ibge) servico = { ...servico, municipio_prestacao_ibge: lido.municipio }
+    } else faltaEvento = textoDoEventoQueFalta(lido.faltando, lido.erro, sede ? rotuloMunicipio(sede) : null)
+  } else if (servico.evento) servico = { ...servico, evento: null }
   const local = servico.municipio_prestacao_ibge ?? null
   const padrao = linha ? padraoDaLinha(linha) : SEM_RETENCAO_PADRAO
   const regime = typeof linha?.regime === 'string' ? linha.regime : null
@@ -780,11 +800,14 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
   }
   const nomeDaEmpresa = typeof linha?.razao_social === 'string' ? linha.razao_social : null
   const retencao = resolvida.ok && !problema ? resolvida.retencao : null
-  if (!problema) problema = problemaDoLocal({ codigo: servico.codigo, municipioPrestacao: local })
+  // O grupo do evento vai na nota: com ele, o local informado não é mais barrado (LOCAL_EXIGE_EVENTO).
+  if (!problema && !exigeEvento(servico.codigo)) problema = problemaDoLocal({ codigo: servico.codigo, municipioPrestacao: local })
   // E0370: código de construção civil sem os dados da obra. Fora desses códigos, a obra não vai na nota.
   if (!exigeObra(servico.codigo) && servico.obra) servico = { ...servico, obra: null }
   const faltaObra = !problema && problemaDaObra({ codigo: servico.codigo, obra: servico.obra }) !== null
   if (faltaObra) problema = 'OBRA_SEM_DADOS'
+  if (faltaEvento && !problema) problema = 'EVENTO_SEM_DADOS'
+  else faltaEvento = null
   // Locação (99.03.01, 99.04.01): fora da flag, a mensagem de que entra quando a Receita liberar; sem os dados do imóvel
   // ou do bem, a pergunta guiada (a próxima mensagem completa o pedido).
   let faltaLocacao: string | null = null
@@ -834,9 +857,10 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
     retencao,
     endereco,
     retencao_problema: problema,
-    // Sem os dados da obra ou da locação, a próxima mensagem já é lida como a correção.
-    corrigindo: faltaObra || faltaLocacao !== null,
+    // Sem os dados da obra, do evento ou da locação, a próxima mensagem já é lida como a correção.
+    corrigindo: faltaObra || faltaLocacao !== null || faltaEvento !== null,
     locacao_pergunta: faltaLocacao,
+    evento_pergunta: faltaEvento,
     info_perguntada: Boolean(conversa.info_perguntada || perguntar),
     info_aberta: perguntar,
   }
@@ -844,6 +868,10 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
   if (faltaObra) {
     logEvent('agente.obra_pedida', { request_id: pedidoId, tenant_id: tenantId, parcial: Boolean(conversa.obra_rascunho) })
     return [textoDaObraQueFalta(conversa.obra_rascunho, sede ? rotuloMunicipio(sede) : null)]
+  }
+  if (faltaEvento) {
+    logEvent('agente.evento_pedido', { request_id: pedidoId, tenant_id: tenantId, parcial: Boolean(conversa.evento_rascunho) })
+    return [faltaEvento]
   }
   if (faltaLocacao) {
     logEvent('agente.locacao_pedida', { request_id: pedidoId, tenant_id: tenantId, parcial: Boolean(conversa.locacao_rascunho) })
@@ -866,8 +894,8 @@ async function resumoDoPedido(ctx: Contexto, pedidoId: string, tenantId: string,
     conversa.emitente,
     retencao,
     conversa.informacoes_complementares,
-    // Na obra, o local aparece sempre (é onde o ISS é devido), mesmo sendo a cidade da empresa.
-    local ? rotuloDoLocal(local, servico.codigo) : servico.obra && sede ? rotuloDoLocal(sede, servico.codigo) : null,
+    // Na obra e no evento, o local aparece sempre (é onde o ISS é devido), mesmo sendo a cidade da empresa.
+    local ? rotuloDoLocal(local, servico.codigo) : (servico.obra || servico.evento) && sede ? rotuloDoLocal(sede, servico.codigo) : null,
     endereco,
     semEndereco,
     [...avisosDoCep, ...(naLocacao ? avisosDaLocacao(servico.codigo, regime) : [])],
@@ -1560,8 +1588,9 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
     const municipio_prestacao = parsed.municipio_prestacao ?? atual.servico?.municipio_prestacao_ibge ?? null
     const obra = juntarObra(atual.obra_rascunho, parsed.obra).rascunho
     const locacao = juntarLocacao(atual.locacao_rascunho, parsed.locacao)
+    const evento = juntarEvento(atual.evento_rascunho, parsed.evento)
     const competencia = parsed.competencia ?? atual.competencia ?? null
-    await pedidoDeEmissao(ctx, { ...parsed, intencao: 'emitir', valor: parsed.valor ?? atual.valor ?? null, informacoes_complementares, municipio_prestacao, obra, locacao, competencia }, tokens, {
+    await pedidoDeEmissao(ctx, { ...parsed, intencao: 'emitir', valor: parsed.valor ?? atual.valor ?? null, informacoes_complementares, municipio_prestacao, obra, locacao, evento, competencia }, tokens, {
       emitenteId: parsed.prestador ? undefined : pedido.tenant_id,
     })
     return true
@@ -1595,6 +1624,7 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
           municipio_prestacao: parsed.municipio_prestacao ?? atual.servico?.municipio_prestacao_ibge ?? null,
           obra: juntarObra(atual.obra_rascunho, parsed.obra).rascunho,
           locacao: juntarLocacao(atual.locacao_rascunho, parsed.locacao),
+          evento: juntarEvento(atual.evento_rascunho, parsed.evento),
           competencia: parsed.competencia ?? atual.competencia ?? null,
           intencao: 'emitir',
         },
@@ -1658,6 +1688,15 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
     const { cep, logradouro, numero, complemento, bairro, cidade } = parsed.obra
     parsed = { ...parsed, obra: null, locacao: { cep, logradouro, numero, complemento, bairro, cidade } }
   }
+  // Num pedido de evento, um endereço sozinho é o do local do evento, mesmo que a IA o leia como o da obra.
+  const noEvento = Boolean(atual.servico && exigeEvento(atual.servico.codigo))
+  if (noEvento && parsed.obra && !parsed.obra.cno) {
+    const { cep, logradouro, numero, complemento, bairro, cidade } = parsed.obra
+    const doEndereco = Object.fromEntries(Object.entries({ cep, logradouro, numero, complemento, bairro, cidade }).filter(([, v]) => v))
+    parsed = { ...parsed, obra: null, evento: { ...doEndereco, ...(parsed.evento ?? {}) } }
+  }
+  // Nome, datas ou local do evento (ou a resposta à pergunta do evento): somam ao rascunho.
+  const eventoNovo = parsed.evento ? juntarEvento(atual.evento_rascunho, parsed.evento) : null
   // Endereço ou CNO da obra na correção (ou como resposta à pergunta da obra): soma ao que já veio.
   const obraNova = parsed.obra && !naLocacao ? juntarObra(atual.obra_rascunho, parsed.obra) : null
   // Dados do imóvel ou do bem (ou a resposta à pergunta da locação): somam ao rascunho; o tipo pode trocar o código.
@@ -1668,7 +1707,7 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
     return true
   }
   const competenciaNova = parsed.competencia ?? null
-  if ((parsed.valor || parsed.descricao || retencaoNova || codigoNovo || infoNova || localNovo || obraNova || locacaoNova || competenciaNova) && valor && (atual.tomador || atual.tomador_nao_informado) && atual.servico) {
+  if ((parsed.valor || parsed.descricao || retencaoNova || codigoNovo || infoNova || localNovo || obraNova || locacaoNova || eventoNovo || competenciaNova) && valor && (atual.tomador || atual.tomador_nao_informado) && atual.servico) {
     const servico: ServicoDoPedido = {
       ...atual.servico,
       ...(parsed.descricao ? { descricao: parsed.descricao } : {}),
@@ -1688,8 +1727,9 @@ async function corrigirPedido(ctx: Contexto, pedido: Pedido, texto: string): Pro
       ...(competenciaNova ? { competencia: competenciaNova } : {}),
       ...(obraNova ? { obra_rascunho: obraNova.rascunho } : {}),
       ...(locacaoNova ? { locacao_rascunho: locacaoNova } : {}),
+      ...(eventoNovo ? { evento_rascunho: eventoNovo } : {}),
     }
-    const mudou = [parsed.valor && 'valor', parsed.descricao && 'descricao', retencaoNova && 'retencao', codigoNovo && 'codigo', infoNova && 'info_complementar', localNovo && 'local', obraNova && 'obra', locacaoNova && 'locacao', competenciaNova && 'competencia']
+    const mudou = [parsed.valor && 'valor', parsed.descricao && 'descricao', retencaoNova && 'retencao', codigoNovo && 'codigo', infoNova && 'info_complementar', localNovo && 'local', obraNova && 'obra', eventoNovo && 'evento', locacaoNova && 'locacao', competenciaNova && 'competencia']
       .filter(Boolean)
       .join(' e ')
     logEvent('agente.pedido_corrigido', { request_id: pedido.id, mudou })
@@ -1731,6 +1771,8 @@ async function confirmar(ctx: Contexto, pedido: Pedido): Promise<void> {
         ctx,
         problema === 'OBRA_SEM_DADOS'
           ? textoDaObraQueFalta(pedido.conversa.obra_rascunho, null)
+          : problema === 'EVENTO_SEM_DADOS'
+            ? (pedido.conversa.evento_pergunta ?? textoDoEventoQueFalta([], null, null))
           : problema === 'LOCACAO_SEM_DADOS'
             ? (pedido.conversa.locacao_pergunta ?? textoDaLocacaoQueFaltaNoPedido(pedido.conversa))
             : problema === 'LOCACAO_INDISPONIVEL' || problema === 'LOCACAO_SEM_ISS'
@@ -2200,6 +2242,76 @@ async function novoPedido(ctx: Contexto, texto: string, escolhendo?: Pedido): Pr
   await pedidoDeEmissao(ctx, parsed, tokens)
 }
 
+/**
+ * O nome escrito é a própria empresa da conta (razão social igual, contida nela, o CNPJ dela, ou "minha empresa",
+ * "escritório")? Usado para não transformar em tomador o prestador que a pessoa escreveu de propósito.
+ */
+async function ehAPropriaEmpresa(db: Queryable, tenantId: string, escrito: string): Promise<boolean> {
+  const { rows } = await db.query<{ razao_social: string | null; cnpj: string | null }>(
+    'select razao_social, cnpj from nofiscal.fiscal_tenants where id = $1',
+    [tenantId],
+  )
+  const empresa = rows[0]
+  if (!empresa) return false
+  return empresasQueBatem([{ id: tenantId, cnpj: empresa.cnpj ?? '', razao_social: empresa.razao_social ?? '', principal: true }], escrito).length > 0
+}
+
+/**
+ * Quando o pedido não fecha (falta o cliente, o valor ou os dois): diz o que foi entendido e o que falta, em vez da
+ * pergunta genérica (Azon, 03/12/2026: CNPJ e valor no pedido, e o robô só perguntou "Para quem é a nota?").
+ */
+export function textoDoQueFalta(d: {
+  valor?: string | null
+  nome?: string | null
+  documento?: string | null
+  /** O CNPJ foi consultado na Receita, e ela não devolveu o nome. */
+  receitaSemNome?: boolean
+}): string {
+  const valor = d.valor ? formatarReais(d.valor) : null
+  const doc = d.documento ? `${tipoDoDocumento(d.documento).toUpperCase()} ${formatarDocumento(d.documento)}` : null
+  if (d.nome && !valor) {
+    return `Entendi a nota para ${d.nome}, mas faltou o valor. Me mande o cliente e o valor juntos, por exemplo: nota pra ${d.nome}, 350 reais.`
+  }
+  if (doc) {
+    const entendi = valor ? `Entendi ${valor} para o ${doc}` : `Entendi o ${doc}`
+    const porque = d.receitaSemNome
+      ? 'mas não achei o nome dessa empresa na Receita'
+      : tipoDoDocumento(d.documento as string) === 'cpf'
+        ? 'mas falta o nome da pessoa'
+        : 'mas falta o nome do cliente'
+    const exemplo = `nota pra NOME DO CLIENTE, ${doc}, ${valor ?? 'R$ 350,00'}`
+    const eValor = valor ? '' : d.receitaSemNome ? ', e falta o valor' : ' e o valor'
+    return `${entendi}, ${porque}${eValor}. Me mande o pedido de novo com o nome, por exemplo: ${exemplo}.`
+  }
+  if (valor) {
+    return `Entendi ${valor}, mas não para quem é a nota. Me mande o cliente e o valor juntos, por exemplo: ${EXEMPLO_DE_PEDIDO}.`
+  }
+  return TEXTOS.faltaTudo
+}
+
+/** A última mensagem que o robô mandou para este número (para não repetir a mesma pergunta). Falha → `null`. */
+async function ultimaSaida(ctx: Contexto): Promise<string | null> {
+  try {
+    const { rows } = await ctx.deps.db.query<{ texto: string | null }>(
+      `select texto from nofiscal.fiscal_messages where phone_e164 = $1 and direcao = 'saida' order by created_at desc limit 1`,
+      [numeroDaConversa(ctx.para)],
+    )
+    return rows[0]?.texto ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Responde o que falta no pedido; se a última mensagem já foi essa, muda o jeito de dizer (nunca a mesma pergunta duas vezes). */
+async function responderOQueFalta(ctx: Contexto, d: Parameters<typeof textoDoQueFalta>[0]): Promise<void> {
+  const texto = textoDoQueFalta(d)
+  if ((await ultimaSaida(ctx))?.trim() === texto.trim()) {
+    await responder(ctx, `Ainda não consegui montar a nota com o que você mandou. ${texto} Se preferir, emita pelo painel: ${ctx.links.conta}`)
+    return
+  }
+  await responder(ctx, texto)
+}
+
 
 /**
  * Do pedido já interpretado ao resumo (ou às perguntas que faltam). Na conta Escritório com mais de uma empresa ativa,
@@ -2224,7 +2336,7 @@ async function pedidoDeEmissao(
     }
     if (!parsed.tomador && !parsed.modelo && !parsed.documento) {
       semPedido()
-      await responder(ctx, parsed.valor ? TEXTOS.faltaTomador : TEXTOS.faltaTudo)
+      await responderOQueFalta(ctx, { valor: parsed.valor })
       return
     }
     if (opcoes.emitenteId) escolhida = empresas.find((e) => e.id === opcoes.emitenteId) ?? null
@@ -2248,6 +2360,12 @@ async function pedidoDeEmissao(
         await responder(ctx, pergunta.texto)
         return
       }
+    }
+  } else if (parsed.prestador && !parsed.tomador && !parsed.modelo) {
+    // Conta de uma empresa só (ou Escritório sem empresa cliente): não há prestador a escolher, e a IA às vezes lê o
+    // cliente como prestador ("M. N. Marques, 430 reais", Azon, 03/12/2026). Se não é a própria empresa, é o tomador.
+    if (!(await ehAPropriaEmpresa(ctx.deps.db, ctx.tenantId, parsed.prestador))) {
+      parsed = { ...parsed, tomador: parsed.prestador, prestador: null }
     }
   }
   // Informação complementar escrita no pedido acima do limite do leiaute: o pedido não segue.
@@ -2291,11 +2409,22 @@ async function pedidoDeEmissao(
     return
   }
   const valor = parsed.valor ?? (modelo?.valor_padrao ? (validarParsed({ valor: modelo.valor_padrao }).valor ?? null) : null)
-  const nome = modelo?.tomador_nome ?? parsed.tomador
+  let nome = modelo?.tomador_nome ?? parsed.tomador
+  // CNPJ sem nome ("Cnpj 27855368000198, R$ 430 reais", Azon, 03/12/2026): o nome vem da Receita, como no critério 18.
+  let nomeDaReceita = false
+  let receitaSemNome = false
+  if (!nome && parsed.documento && tipoDoDocumento(parsed.documento) === 'cnpj' && ctx.deps.consultaCnpj) {
+    const razao = (await ctx.deps.consultaCnpj.razaoSocial(parsed.documento).catch(() => null))?.trim().slice(0, 150) || null
+    if (razao) {
+      nome = razao
+      nomeDaReceita = true
+    } else receitaSemNome = true
+    logEvent('agente.tomador_pela_receita', { tenant_id: tenantId, achou: Boolean(razao) })
+  }
   if (!nome || !valor) {
     semPedido()
     if (opcoes.reusar) await descartarSemResposta(ctx, opcoes.reusar)
-    await responder(ctx, !nome && !valor ? TEXTOS.faltaTudo : !valor ? TEXTOS.faltaValor : TEXTOS.faltaTomador)
+    await responderOQueFalta(ctx, { valor, nome, documento: parsed.documento, receitaSemNome })
     return
   }
 
@@ -2348,6 +2477,7 @@ async function pedidoDeEmissao(
   const rascunhoDaObra = {
     ...(daObra.rascunho ? { obra_rascunho: daObra.rascunho } : {}),
     ...(parsed.locacao ? { locacao_rascunho: parsed.locacao } : {}),
+    ...(parsed.evento ? { evento_rascunho: parsed.evento } : {}),
   }
 
   if (modelo) {
@@ -2419,7 +2549,9 @@ async function pedidoDeEmissao(
   await criarPedido(ctx, { kind: 'emitir', etapa: 'dados_tomador', parsed, tokens, conversa, tenantId, reusar: opcoes.reusar })
   await responder(
     ctx,
-    parsed.documento
+    nomeDaReceita && parsed.documento
+      ? `É a primeira nota${emitente ? ` de ${emitente.razao_social}` : ''} para ${nome} (CNPJ ${formatarDocumento(parsed.documento)}, nome da Receita). Me mande o e-mail de ${nome}.`
+      : parsed.documento
       ? `É a primeira nota${emitente ? ` de ${emitente.razao_social}` : ''} para ${nome}. Me mande o e-mail de ${nome}.`
       : `É a primeira nota${emitente ? ` de ${emitente.razao_social}` : ''} para ${nome}. Me mande o CPF ou CNPJ e o e-mail de ${nome}.`,
   )
